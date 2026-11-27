@@ -4,8 +4,8 @@ A lightweight, fully local Windows tool that watches system health, keeps
 diagnostic evidence, and helps find out **why** a desktop crashes, freezes,
 shows a blue screen or restarts unexpectedly.
 
-> **Status: early development (Phase 1–2 foundation).** The monitoring
-> service does not monitor yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)
+> **Status: early development.** Phase 1 is complete (CI green); Phase 2
+> (storage) is in progress. The monitoring service does not monitor yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)
 > for what works and what is still unverified.
 
 ## Design goals

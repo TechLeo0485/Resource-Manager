@@ -13,8 +13,8 @@ under "Implemented" is **unverified** until the first CI run passes.
 | Phase | Status |
 |---|---|
 | 0 Environment verification | **Done** |
-| 1 Workspace, config, common types | Implemented, **unverified (awaiting CI)** |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread and emergency log (append only) written, unverified; retention, aggregation, budget, checkpoints, replay and tracing layer not started |
+| 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread and emergency log (append only) pass CI; retention, aggregation, budget, checkpoints, replay and tracing layer not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -142,6 +142,16 @@ Test count written: 66 → 81 (none run).
 - Cargo stopped at this error, so later errors may still appear. Results of
   the other steps and of the UI job are not yet reported.
 
+### 2026-11-27: CI run 2: all jobs green
+
+- Reported by the user: the core job (clippy `-D warnings`, tests, release
+  build) and the UI job (Qt 6.8.3 build, windeployqt bundle) both passed.
+- The exact test count and the rustfmt step outcome (non-blocking) are not
+  yet recorded here; read them from the run log.
+- Phase 1 acceptance criterion met. The Phase 2 parts written so far
+  (migrator, schema, writer, emergency log) now compile and pass their
+  tests.
+
 ## Blockers and risks
 
 1. **Nothing has been compiled.** Expect a first round of fixes after CI
@@ -158,14 +168,9 @@ None. See `docs/PERFORMANCE.md`.
 
 ## Next task
 
-**Get CI green (Phase 1 completion):**
-
-1. Initialize git, push to GitHub, and let `CI` run.
-2. Fix compile, clippy and test failures reported by the `core` and `ui`
-   jobs until both pass.
-3. Commit the `Cargo.lock` artifact; `git apply` the `rustfmt-patch`
-   artifact and make the rustfmt step blocking.
-4. Record the CI run and test counts here and mark Phase 1 done.
+**Phase 1 housekeeping:** commit the `Cargo.lock` artifact; `git apply`
+the `rustfmt-patch` artifact (if produced) and make the rustfmt CI step
+blocking.
 
 Then, continuing **Phase 2**: the retention and aggregation job (raw → 1 min
 → 15 min, protected incident windows), followed by the budget enforcer with

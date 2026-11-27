@@ -45,5 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `field_reassign_with_default`, `bool_assert_comparison`).
 - QML unqualified-access warnings (`pragma ComponentBehavior: Bound`).
 
+- Missing lifetime in the service's test helper (first CI run).
+
 ### Notes
-- Nothing has been compiled yet; see `DEVELOPMENT_STATUS.md`.
+- CI is green on Windows for all crates, including the Qt dashboard.
