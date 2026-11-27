@@ -135,6 +135,13 @@ next Phase 2 deliverable at the user's request.
 
 Test count written: 66 → 81 (none run).
 
+### 2026-11-27: CI run 1 (first push)
+
+- Core job: compile error E0106 (missing lifetime) in the test helper `os()`
+  in `crashlens-service/src/main.rs`. Fixed with an explicit lifetime.
+- Cargo stopped at this error, so later errors may still appear. Results of
+  the other steps and of the UI job are not yet reported.
+
 ## Blockers and risks
 
 1. **Nothing has been compiled.** Expect a first round of fixes after CI

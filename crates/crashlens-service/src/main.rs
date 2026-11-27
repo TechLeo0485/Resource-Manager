@@ -148,7 +148,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    fn os(args: &[&str]) -> impl Iterator<Item = OsString> + '_ {
+    fn os<'a>(args: &'a [&'a str]) -> impl Iterator<Item = OsString> + 'a {
         args.iter().map(OsString::from)
     }
 
