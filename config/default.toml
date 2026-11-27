@@ -1,0 +1,60 @@
+# CrashLens default configuration.
+#
+# Intervals are in seconds unless the key says otherwise.
+# These values must match crashlens_core::config::Config::default();
+# a unit test enforces this.
+
+[sampling]
+cpu_secs = 5
+memory_secs = 5
+temperature_secs = 10
+gpu_secs = 10
+disk_secs = 15
+process_secs = 30
+process_top_n = 10
+smart_secs = 600
+driver_inventory_secs = 86400
+heartbeat_secs = 30
+
+# Temporary, bounded extra sampling after a significant anomaly.
+[enhanced]
+enabled = true
+sample_secs = 1
+duration_secs = 300
+cooldown_secs = 900
+
+[storage]
+# data_dir = 'C:\ProgramData\CrashLens'   # default: %ProgramData%\CrashLens
+# Total budget for the database, its WAL and SHM files.
+budget_mb = 100
+queue_capacity = 4096
+batch_max_rows = 256
+batch_max_delay_ms = 5000
+raw_retention_hours = 48
+minute_retention_days = 14
+quarter_hour_retention_days = 180
+checkpoint_interval_secs = 300
+emergency_log_max_kb = 512
+
+# Self-monitoring: reduce optional sampling when CrashLens exceeds these limits.
+[governor]
+enabled = true
+max_cpu_pct = 0.5
+max_working_set_mb = 30
+evaluation_secs = 60
+
+[analysis]
+auto_analyze = true
+pre_incident_minutes = 30
+post_incident_minutes = 10
+defer_when_cpu_above_pct = 60.0
+
+[sensors]
+# NVIDIA NVML ships with the NVIDIA driver; it is loaded on demand, read-only.
+nvidia_nvml = true
+acpi_thermal_zone = true
+# External sensor applications need explicit approval. Only "none" is supported.
+external_provider = "none"
+
+[logging]
+level = "info"

@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  core:
+    name: Core crates (fmt, clippy, test, release build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core
+
+      - name: Toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+
+      # Not blocking until the first CI-formatted commit lands (see DEVELOPMENT_STATUS.md).
+      - name: rustfmt
+        id: fmt
+        continue-on-error: true
+        run: cargo fmt --all --check
+
+      # No local toolchain: publish the formatting fix as a patch to `git apply`.
+      - name: Produce rustfmt patch
+        if: steps.fmt.outcome == 'failure'
+        shell: bash
+        run: |
+          cargo fmt --all
+          git diff > rustfmt.patch
+          git checkout -- .
+
+      - name: Upload rustfmt patch
+        if: steps.fmt.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustfmt-patch
+          path: rustfmt.patch
+
+      - name: clippy
+        run: cargo clippy --workspace --exclude crashlens-ui --all-targets -- -D warnings
+
+      - name: test
+        run: cargo test --workspace --exclude crashlens-ui
+
+      - name: Release build
+        run: cargo build --release --workspace --exclude crashlens-ui
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: crashlens-core-windows-x64
+          path: |
+            target/release/crashlens.exe
+            target/release/crashlens-service.exe
+
+      # There is no local Rust toolchain, so the resolved lockfile comes from CI.
+      - name: Upload Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: Cargo.lock
+
+  ui:
+    name: Qt/QML dashboard
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ui
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: 'win64_msvc2022_64'
+          cache: true
+
+      - name: Point CXX-Qt at qmake
+        shell: pwsh
+        run: |
+          $qmake = Join-Path $env:QT_ROOT_DIR 'bin\qmake.exe'
+          if (-not (Test-Path $qmake)) { throw "qmake not found at $qmake" }
+          "QMAKE=$qmake" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $qmake -query QT_VERSION
+
+      - name: clippy
+        run: cargo clippy -p crashlens-ui --all-targets -- -D warnings
+
+      - name: Release build
+        run: cargo build -p crashlens-ui --release
+
+      - name: Bundle Qt runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\crashlens-ui.exe dist\
+          & (Join-Path $env:QT_ROOT_DIR 'bin\windeployqt.exe') --release --no-translations --qmldir crates\crashlens-ui\qml dist\crashlens-ui.exe
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
+
+      - name: Upload dashboard
+        uses: actions/upload-artifact@v4
+        with:
+          name: crashlens-ui-windows-x64
+          path: dist

@@ -1,0 +1,13 @@
+[package]
+name = "crashlens-service"
+description = "CrashLens background monitoring service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+crashlens-core.workspace = true
+crashlens-storage.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "crashlens-storage"
+description = "SQLite storage, migrations and retention for CrashLens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+crashlens-core.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

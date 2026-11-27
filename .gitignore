@@ -1,0 +1,14 @@
+/target/
+/dist/
+
+# Machine-specific discovery notes and local runtime data: never commit.
+/local/
+*.db
+*.db-wal
+*.db-shm
+*.dmp
+
+# Editors
+.vscode/
+.idea/
+*.swp

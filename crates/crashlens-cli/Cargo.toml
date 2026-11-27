@@ -1,0 +1,17 @@
+[package]
+name = "crashlens-cli"
+description = "CrashLens command-line interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "crashlens"
+path = "src/main.rs"
+
+[dependencies]
+crashlens-core.workspace = true
+crashlens-platform-windows.workspace = true
+crashlens-storage.workspace = true
+clap.workspace = true

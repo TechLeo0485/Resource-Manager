@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/crashlens-core",
+    "crates/crashlens-platform-windows",
+    "crates/crashlens-collector",
+    "crates/crashlens-storage",
+    "crates/crashlens-analyzer",
+    "crates/crashlens-ipc",
+    "crates/crashlens-service",
+    "crates/crashlens-cli",
+    "crates/crashlens-ui",
+]
+# The UI crate requires a Qt 6 installation (QMAKE). Keep it out of a plain
+# `cargo build` / `cargo test` so the core crates build without Qt.
+default-members = [
+    "crates/crashlens-core",
+    "crates/crashlens-platform-windows",
+    "crates/crashlens-collector",
+    "crates/crashlens-storage",
+    "crates/crashlens-analyzer",
+    "crates/crashlens-ipc",
+    "crates/crashlens-service",
+    "crates/crashlens-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+crashlens-core = { path = "crates/crashlens-core" }
+crashlens-platform-windows = { path = "crates/crashlens-platform-windows" }
+crashlens-collector = { path = "crates/crashlens-collector" }
+crashlens-storage = { path = "crates/crashlens-storage" }
+crashlens-analyzer = { path = "crates/crashlens-analyzer" }
+crashlens-ipc = { path = "crates/crashlens-ipc" }
+
+# External crates
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+thiserror = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter", "ansi"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1.10", features = ["v4", "serde"] }
+clap = { version = "4.5", features = ["derive"] }
+tempfile = "3.10"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+] }
+
+# Qt / CXX-Qt (UI crate only)
+cxx = "1.0.95"
+cxx-qt = "0.7"
+cxx-qt-lib = { version = "0.7", features = ["qt_full"] }
+cxx-qt-build = { version = "0.7", features = ["link_qt_object_files"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = false
+strip = "debuginfo"

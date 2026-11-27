@@ -1,0 +1,13 @@
+[package]
+name = "crashlens-platform-windows"
+description = "Native Windows API access for CrashLens (the only crate allowed to use unsafe)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+crashlens-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

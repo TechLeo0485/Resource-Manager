@@ -1,0 +1,11 @@
+[package]
+name = "crashlens-analyzer"
+description = "Deterministic, evidence-based root cause analysis for CrashLens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+crashlens-core.workspace = true
+serde.workspace = true
