@@ -75,7 +75,45 @@ Deleting a session never deletes evidence: child foreign keys use
 `SET NULL`. Deleting an incident (only on explicit user request) cascades to
 its analyses.
 
-## Storage budget and retention (Phase 2)
+## Aggregation and retention (implemented: `crates/crashlens-storage/src/retention.rs`)
+
+Maintenance runs on the writer thread (`WriterHandle::request_maintenance`)
+after any pending batch is committed. Nothing schedules it yet; the
+service scheduler will (Phases 5 and 8).
+
+- **Incremental aggregation** raw → 60 s → 900 s. A watermark per (table,
+  tier) is stored in `application_settings`
+  (`retention.watermark.<table>.<res>`). It is written in the same
+  transaction as the aggregate rows, so re-runs and crashes never create
+  duplicates. A corrupt watermark is an error (`InvalidSetting`), not a
+  silent re-aggregation.
+- **Settling:** a bucket is aggregated only once it ended at least 2 min
+  ago, so rows still in the writer's batch are not missed. Each run covers
+  at most 24 h per table and tier.
+- **Grouping:** by bucket and `service_session_id`, plus `gpu_index`,
+  `disk_key` or (`provider`, `sensor_key`, `kind`, `unit`).
+- **Values:** `AVG` for levels; `MAX(COALESCE(x_max, x))` /
+  `MIN(COALESCE(x_min, x))` for extremes, so spikes survive every tier.
+  Integer columns use `CAST(ROUND(AVG(..)) AS INTEGER)` because STRICT
+  tables reject fractional values. All-NULL buckets stay NULL; a sensor
+  bucket with no value keeps its `unavailable_reason`.
+- **Pruning cutoff per tier** = `now − retention`, capped at the next tier's
+  watermark, so un-aggregated rows are never deleted. 15-minute rows use
+  `now − retention` only.
+- **Protected windows:** rows within `[earliest − pre, latest + post]` of any
+  incident with `retention_protected = 1` are never pruned. The bounds are
+  `COALESCE(occurred_earliest, occurred, detected)` and
+  `COALESCE(occurred_latest, occurred, detected)`; pre/post come from
+  `analysis.pre_incident_minutes` / `post_incident_minutes` (30 / 10).
+- **Chunked deletes** (5 000 rows each, autocommit) bound transaction and WAL
+  size.
+- `process_metrics` are not aggregated; raw rows are pruned at the raw
+  retention.
+- **Known simplifications:** a 15-minute average is the mean of 1-minute
+  averages; `sensor_readings` has no `value_max` column, so sensor spikes
+  are only kept at raw resolution and inside protected windows.
+
+## Storage budget (Phase 2, not implemented yet)
 
 The budget (default 100 MB) covers `crashlens.db`, `-wal` and `-shm`.
 `journal_size_limit` and controlled `wal_checkpoint(TRUNCATE)` calls (every

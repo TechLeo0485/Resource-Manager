@@ -9,22 +9,27 @@
 //! * Critical records that cannot reach the database go to the bounded
 //!   [`EmergencyLog`].
 //!
-//! Still to come in Phase 2: retention and aggregation, controlled
-//! checkpoints, the budget enforcer and emergency-log replay.
+//! * Aggregation and retention ([`retention`]) run on the writer thread
+//!   when requested through [`WriterHandle::request_maintenance`].
+//!
+//! Still to come in Phase 2: controlled checkpoints, the budget enforcer
+//! and emergency-log replay.
 
 #![forbid(unsafe_code)]
 
 pub mod emergency;
 mod migrations;
 pub mod records;
+pub mod retention;
 mod writer;
 
 pub use emergency::EmergencyLog;
 pub use migrations::{checksum, latest_version, Migration, MigrationReport, MIGRATIONS};
 pub use records::{Durability, Record};
+pub use retention::{MaintenanceReport, RetentionPolicy};
 pub use writer::{
-    spawn_writer, SubmitOutcome, WriterConfig, WriterHandle, WriterStats, WriterStatsSnapshot,
-    WriterThread,
+    spawn_writer, MaintenanceResult, SubmitOutcome, WriterConfig, WriterHandle, WriterStats,
+    WriterStatsSnapshot, WriterThread,
 };
 
 use rusqlite::{Connection, OpenFlags};
@@ -59,6 +64,9 @@ pub enum StorageError {
 
     #[error("a writer needs a read-write database connection")]
     ReadOnly,
+
+    #[error("setting {key} has an invalid value: {value:?}")]
+    InvalidSetting { key: String, value: String },
 
     #[error("failed to start the database writer thread: {0}")]
     ThreadSpawn(#[source] std::io::Error),

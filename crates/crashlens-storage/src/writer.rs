@@ -25,6 +25,7 @@
 
 use crate::emergency::EmergencyLog;
 use crate::records::Record;
+use crate::retention::{self, MaintenanceReport, RetentionPolicy};
 use crate::{Database, Result, StorageError};
 use crashlens_core::bounded::{bounded, BoundedSender, QueueStats};
 use crashlens_core::config::StorageConfig;
@@ -62,6 +63,10 @@ pub struct WriterStats {
     batches: AtomicU64,
     emergency_rows: AtomicU64,
     emergency_failures: AtomicU64,
+    maintenance_runs: AtomicU64,
+    maintenance_failures: AtomicU64,
+    aggregated_rows: AtomicU64,
+    pruned_rows: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,6 +83,13 @@ pub struct WriterStatsSnapshot {
     pub emergency_rows: u64,
     /// Critical rows that could not be saved anywhere.
     pub emergency_failures: u64,
+    /// Completed maintenance (aggregation and retention) passes.
+    pub maintenance_runs: u64,
+    pub maintenance_failures: u64,
+    /// Aggregate rows created by maintenance.
+    pub aggregated_rows: u64,
+    /// Rows deleted by retention.
+    pub pruned_rows: u64,
 }
 
 impl WriterStats {
@@ -90,6 +102,10 @@ impl WriterStats {
             batches: get(&self.batches),
             emergency_rows: get(&self.emergency_rows),
             emergency_failures: get(&self.emergency_failures),
+            maintenance_runs: get(&self.maintenance_runs),
+            maintenance_failures: get(&self.maintenance_failures),
+            aggregated_rows: get(&self.aggregated_rows),
+            pruned_rows: get(&self.pruned_rows),
         }
     }
 }
@@ -98,9 +114,19 @@ fn add(counter: &AtomicU64, n: u64) {
     counter.fetch_add(n, Ordering::Relaxed);
 }
 
+/// Outcome of a maintenance pass, as reported to the requester.
+pub type MaintenanceResult = std::result::Result<MaintenanceReport, String>;
+
+struct MaintenanceRequest {
+    policy: RetentionPolicy,
+    now: UtcMillis,
+    reply: SyncSender<MaintenanceResult>,
+}
+
 enum Command {
     Write(Record),
     Flush(SyncSender<()>),
+    Maintain(MaintenanceRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +172,24 @@ impl WriterHandle {
             return false;
         }
         ack_rx.recv_timeout(timeout).is_ok()
+    }
+
+    /// Queues an aggregation and retention pass, run on the writer thread
+    /// after the pending batch is committed. `now` is the reference time for
+    /// retention cutoffs (normally `UtcMillis::now()`). Returns a receiver
+    /// for the result, or `None` if the queue is full or closed; the caller
+    /// may ignore the receiver.
+    pub fn request_maintenance(
+        &self,
+        policy: RetentionPolicy,
+        now: UtcMillis,
+    ) -> Option<mpsc::Receiver<MaintenanceResult>> {
+        let (reply, result) = mpsc::sync_channel(1);
+        let request = MaintenanceRequest { policy, now, reply };
+        match self.tx.try_push(Command::Maintain(request)) {
+            Ok(()) => Some(result),
+            Err(_) => None,
+        }
     }
 
     pub fn stats(&self) -> WriterStatsSnapshot {
@@ -222,11 +266,12 @@ impl Worker {
     fn run(mut self) {
         let mut records: Vec<Record> = Vec::with_capacity(self.config.batch_max_rows);
         let mut acks: Vec<SyncSender<()>> = Vec::new();
+        let mut maintenance: Vec<MaintenanceRequest> = Vec::new();
         loop {
             // Block until there is work; Err means every handle is gone and
             // the queue is empty.
             let Ok(first) = self.rx.recv() else { break };
-            let mut commit_now = accept(first, &mut records, &mut acks);
+            let mut commit_now = accept(first, &mut records, &mut acks, &mut maintenance);
             let deadline = Instant::now() + self.config.batch_max_delay;
             let mut disconnected = false;
 
@@ -236,7 +281,9 @@ impl Worker {
                     break;
                 }
                 match self.rx.recv_timeout(remaining) {
-                    Ok(cmd) => commit_now = accept(cmd, &mut records, &mut acks),
+                    Ok(cmd) => {
+                        commit_now = accept(cmd, &mut records, &mut acks, &mut maintenance);
+                    }
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => {
                         disconnected = true;
@@ -246,6 +293,9 @@ impl Worker {
             }
 
             self.commit(&mut records);
+            for request in maintenance.drain(..) {
+                self.maintain(request);
+            }
             for ack in acks.drain(..) {
                 // The requester may have timed out; that is fine.
                 let _ = ack.try_send(());
@@ -255,6 +305,30 @@ impl Worker {
             }
         }
         tracing::debug!("database writer stopped");
+    }
+
+    fn maintain(&mut self, request: MaintenanceRequest) {
+        let stats = &*self.stats;
+        let result = match retention::run(&mut self.db.conn, &request.policy, request.now) {
+            Ok(report) => {
+                add(&stats.maintenance_runs, 1);
+                add(&stats.aggregated_rows, report.aggregated_rows);
+                add(&stats.pruned_rows, report.pruned_rows);
+                tracing::debug!(
+                    aggregated = report.aggregated_rows,
+                    pruned = report.pruned_rows,
+                    "maintenance finished"
+                );
+                Ok(report)
+            }
+            Err(e) => {
+                add(&stats.maintenance_failures, 1);
+                tracing::warn!(error = %e, "maintenance failed");
+                Err(e.to_string())
+            }
+        };
+        // The requester may have dropped the receiver.
+        let _ = request.reply.try_send(result);
     }
 
     fn commit(&mut self, records: &mut Vec<Record>) {
@@ -302,7 +376,12 @@ impl Worker {
 
 /// Adds a command to the batch. Returns true if the batch must be
 /// committed now.
-fn accept(cmd: Command, records: &mut Vec<Record>, acks: &mut Vec<SyncSender<()>>) -> bool {
+fn accept(
+    cmd: Command,
+    records: &mut Vec<Record>,
+    acks: &mut Vec<SyncSender<()>>,
+    maintenance: &mut Vec<MaintenanceRequest>,
+) -> bool {
     match cmd {
         Command::Write(record) => {
             let critical = record.is_critical();
@@ -311,6 +390,10 @@ fn accept(cmd: Command, records: &mut Vec<Record>, acks: &mut Vec<SyncSender<()>
         }
         Command::Flush(ack) => {
             acks.push(ack);
+            true
+        }
+        Command::Maintain(request) => {
+            maintenance.push(request);
             true
         }
     }
@@ -555,6 +638,35 @@ mod tests {
         assert_eq!(h.stats().emergency_rows, 1);
         let text = std::fs::read_to_string(f.emergency.path()).unwrap();
         assert!(text.contains("heartbeat session=1 ts=7"));
+    }
+
+    #[test]
+    fn maintenance_runs_on_the_writer_after_pending_rows() {
+        let f = fixture();
+        let (h, t) = start(&f, 100, SLOW);
+        // Two minutes of 5 s memory samples, still in the pending batch.
+        let t0: i64 = 1_699_999_200_000;
+        for i in 0..24 {
+            h.submit(mem(t0 + i * 5_000));
+        }
+        let policy = RetentionPolicy::from_config(&crashlens_core::config::Config::default());
+        let reply = h
+            .request_maintenance(policy, UtcMillis(t0 + 10 * 60_000))
+            .expect("queued");
+        let report = reply.recv_timeout(WAIT).expect("reply").expect("maintenance ok");
+        // The pending rows were committed first, then rolled up into 2 minutes.
+        assert_eq!(report.aggregated_rows, 2);
+        let s = h.stats();
+        assert_eq!((s.maintenance_runs, s.aggregated_rows), (1, 2));
+        let db = Database::open_read_only(&f.db_path).unwrap();
+        let n: i64 = db
+            .connection()
+            .query_row("SELECT COUNT(*) FROM memory_metrics WHERE resolution_s = 60", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        drop(db);
+        drop(h);
+        assert!(t.join());
     }
 
     #[test]

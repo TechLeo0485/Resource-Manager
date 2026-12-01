@@ -1,6 +1,6 @@
 # Development status
 
-_Last updated: 2026-11-27_
+_Last updated: 2026-11-30_
 
 ## Summary
 
@@ -14,7 +14,7 @@ under "Implemented" is **unverified** until the first CI run passes.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread and emergency log (append only) pass CI; retention, aggregation, budget, checkpoints, replay and tracing layer not started |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread and emergency log (append only) pass CI. Aggregation and retention written, **awaiting CI**. Budget enforcer, checkpoints, replay and tracing layer not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -152,6 +152,48 @@ Test count written: 66 → 81 (none run).
   (migrator, schema, writer, emergency log) now compile and pass their
   tests.
 
+### 2026-11-30 (iteration 4): Phase 2 aggregation and retention
+
+- **Files:** new `crates/crashlens-storage/src/retention.rs`; modified
+  `writer.rs` (Maintain command, `request_maintenance`, counters) and
+  `lib.rs` (exports, `StorageError::InvalidSetting`).
+- **Design:** see docs/DATABASE_SCHEMA.md, "Aggregation and retention".
+- **Acceptance criteria and the tests that cover them** (written, **not
+  run**; CI pending):
+  - Raw → minute roll-up with correct average and max; NULL stays NULL:
+    `raw_rows_roll_up_into_minutes_with_avg_and_max`.
+  - Idempotent (no duplicate aggregates):
+    `rerunning_does_not_duplicate_aggregates`.
+  - All three tiers are built and the incident window is protected (481 raw
+    rows kept, 959 pruned):
+    `prune_keeps_protected_incident_window_and_builds_all_tiers`.
+  - Un-aggregated raw rows are never pruned:
+    `unaggregated_raw_rows_are_never_pruned`.
+  - Chunked pruning of raw-only tables:
+    `process_rows_are_pruned_in_chunks_at_raw_retention`.
+  - Every table's generated SQL is valid against the STRICT schema, with
+    integer rounding and sensor unavailable reasons:
+    `every_table_spec_produces_valid_sql`.
+  - A corrupt watermark is an error: `corrupt_watermark_is_an_error_not_a_reaggregation`.
+  - Policy from config: `policy_comes_from_config`.
+  - Runs on the writer after the pending batch:
+    `maintenance_runs_on_the_writer_after_pending_rows`.
+- **Resource impact (reasoning, not measured):**
+  - No new threads.
+  - Work per run is bounded: 24 h per table and tier; deletes in chunks of
+    5 000 rows.
+  - Aggregation queries use the existing `(resolution_s, ts_utc_ms)`
+    indexes.
+  - The writer queue is not drained during a maintenance pass, so a long
+    pass can fill it; the queue drop counters would show this. Measure in
+    Phase 8.
+- **Limitations:**
+  - Nothing schedules maintenance yet (service scheduler, Phases 5 and 8).
+  - 15-minute averages weight minutes equally.
+  - There is no `sensor_readings.value_max`.
+
+Test count written: 81 → 90.
+
 ## Blockers and risks
 
 1. **Nothing has been compiled.** Expect a first round of fixes after CI
@@ -168,10 +210,13 @@ None. See `docs/PERFORMANCE.md`.
 
 ## Next task
 
-**Phase 1 housekeeping:** commit the `Cargo.lock` artifact; `git apply`
-the `rustfmt-patch` artifact (if produced) and make the rustfmt CI step
-blocking.
-
-Then, continuing **Phase 2**: the retention and aggregation job (raw → 1 min
-→ 15 min, protected incident windows), followed by the budget enforcer with
-controlled WAL checkpoints.
+1. Push and run CI for the aggregation and retention work (iteration 4);
+   fix any failures.
+2. **Phase 1 housekeeping, still open:** commit `Cargo.lock` from the
+   `cargo-lock` artifact. Commit `ae46ab5` is titled "Add Cargo.lock and
+   apply rustfmt" but contains only documentation changes; neither the
+   lockfile nor a rustfmt patch was added. Then apply the `rustfmt-patch`
+   artifact (if produced) and make the rustfmt CI step blocking.
+3. Continue **Phase 2**: the budget enforcer (DB + WAL + SHM against
+   `budget_mb`, pruning in the documented order) together with controlled
+   WAL checkpoints.

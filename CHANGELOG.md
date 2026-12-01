@@ -34,6 +34,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Typed records: memory sample, heartbeat, application log, setting.
 - Bounded, rotating emergency log for critical records.
 
+### Added (Phase 2, part 2)
+- Metric aggregation (raw → 1 min → 15 min) with persistent watermarks, and
+  tiered retention that protects crash-incident windows and never deletes
+  un-aggregated rows (`retention::run`).
+- `WriterHandle::request_maintenance`: runs aggregation and retention on
+  the writer thread; maintenance counters added to writer statistics.
+
 ### Changed
 - `BoundedSender::try_push` now returns `Result<(), PushError<T>>` and hands
   the rejected item back (replaces `PushOutcome`).
