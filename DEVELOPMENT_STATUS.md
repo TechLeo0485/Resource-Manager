@@ -14,7 +14,7 @@ under "Implemented" is **unverified** until the first CI run passes.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer and checkpoints written, **awaiting CI**. Replay, tracing layer and killed-process test not started |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer and checkpoints pass CI. Replay, tracing layer and killed-process test not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -239,6 +239,9 @@ Test count written: 81 → 90.
 
 Test count written: 90 → 95.
 
+- **CI (commit `58dd03a`): green** for both jobs, as reported by the user.
+  Budget enforcement, including the real file-shrink test, is verified.
+
 ## Blockers and risks
 
 1. **Nothing has been compiled.** Expect a first round of fixes after CI
@@ -256,11 +259,10 @@ None. See `docs/PERFORMANCE.md`.
 ## Next task
 
 1. **Phase 1 housekeeping, still open:** commit `Cargo.lock` from the
-   `cargo-lock` artifact. Commit `ae46ab5` is titled "Add Cargo.lock and
-   apply rustfmt" but contains only documentation changes; neither the
-   lockfile nor a rustfmt patch was added. Then apply the `rustfmt-patch`
+   `cargo-lock` artifact. Commits `ae46ab5` and `5af3b29` are titled "Add
+   Cargo.lock…" but contain only documentation changes; the lockfile has
+   never been added. Then apply the `rustfmt-patch`
    artifact (if produced) and make the rustfmt CI step blocking.
-2. Push and run CI for the budget enforcer (iteration 5); fix any failures.
-3. Remaining **Phase 2**: emergency-log replay, the `application_logs`
+2. Remaining **Phase 2**: emergency-log replay, the `application_logs`
    tracing layer (filtering out the writer's own target), and the
    killed-process recovery test.
