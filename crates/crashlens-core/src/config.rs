@@ -279,8 +279,10 @@ impl Config {
             "storage.checkpoint_interval_secs must be at least 10",
         )?;
         check(
-            (16..=16_384).contains(&st.emergency_log_max_kb),
-            "storage.emergency_log_max_kb must be between 16 and 16384",
+            // The emergency log needs room for 2 maximum-length (8 KiB) lines
+            // in each of its 2 files.
+            (64..=16_384).contains(&st.emergency_log_max_kb),
+            "storage.emergency_log_max_kb must be between 64 and 16384",
         )?;
 
         let g = &self.governor;

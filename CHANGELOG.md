@@ -49,6 +49,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `maintenance::run` / `MaintenancePolicy`: one pass of retention followed
   by budget enforcement.
 
+### Added (Phase 2, part 4)
+- Emergency-log replay (`replay::replay`): exactly-once per file using
+  replay files and a done marker; runs at writer start and before each
+  maintenance pass; replay counters in writer statistics.
+- Versioned, parseable emergency-log lines (`CLE1 <ts> <json>`);
+  `Record::to_emergency_line` / `Record::parse_emergency_line`.
+
+### Changed (Phase 2, part 4)
+- Heartbeat updates never move `last_heartbeat_*` backwards.
+- Emergency log: maximum line 8 KiB (was 1 KiB) and minimum cap 32 KiB;
+  `storage.emergency_log_max_kb` must be at least 64.
+- Records are serde-serializable; `crashlens-storage` now depends on
+  `serde` and `serde_json` (already in the workspace).
+
 ### Changed (Phase 2, part 3)
 - New databases are created with `auto_vacuum = INCREMENTAL`.
 - `WriterHandle::request_maintenance` takes a `MaintenancePolicy`.

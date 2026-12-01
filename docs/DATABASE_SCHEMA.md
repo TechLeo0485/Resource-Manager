@@ -199,6 +199,25 @@ total): critical records that could not be queued, were rejected, or could
 not be written are appended there, one synced line each. The active file
 rotates to `emergency.log.1` at half the cap. Routine samples are never
 written there; they are dropped and counted (`QueueStats::dropped`,
-`failed_rows`). **Not implemented yet:** replaying the emergency log into the
-database after recovery. Its line format is human-readable and not yet a
-stable replay format.
+`failed_rows`).
+
+**Line format:** `CLE1 <written_utc_ms> <json>`, where the JSON is the
+serialized `Record` with a `kind` tag. Lines are at most 8 KiB. Log
+messages inside them are shortened to 2 KiB with control characters
+replaced, so the emergency log never cuts a line mid-JSON.
+
+**Replay** (`crates/crashlens-storage/src/replay.rs`) runs on the writer
+thread when it starts and before every maintenance pass:
+
+1. The log files are renamed to `emergency.log.replay.0` / `.replay.1`;
+   new emergency writes start a fresh file.
+2. Each replay file is applied in one transaction, with one savepoint per
+   record. The same transaction sets the marker
+   `emergency.replay_done.<file>` in `application_settings`.
+3. The file is deleted, then the marker. If the process stops in between,
+   the marker prevents a second application.
+
+Unreadable lines and rejected records (for example a heartbeat for an
+unknown session) are counted (`replay_lost_rows`) and logged as warnings.
+Heartbeats never move backwards, so replaying an old heartbeat cannot hide a
+newer one.

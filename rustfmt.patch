@@ -1,0 +1,1321 @@
+diff --git a/crates/crashlens-analyzer/src/lib.rs b/crates/crashlens-analyzer/src/lib.rs
+index 5f4838e..c7a730f 100644
+--- a/crates/crashlens-analyzer/src/lib.rs
++++ b/crates/crashlens-analyzer/src/lib.rs
+@@ -130,7 +130,11 @@ pub fn score_hypothesis(cause: RootCause, evidence: &[Evidence]) -> HypothesisSc
+     let mut rules = BTreeSet::new();
+     for e in evidence.iter().filter(|e| e.hypothesis == cause) {
+         // Negative and NaN weights are treated as zero.
+-        let w = if e.weight.is_finite() { e.weight.max(0.0) } else { 0.0 };
++        let w = if e.weight.is_finite() {
++            e.weight.max(0.0)
++        } else {
++            0.0
++        };
+         match e.polarity {
+             Polarity::Supporting => {
+                 score.supporting += w;
+@@ -269,7 +273,12 @@ mod tests {
+     #[test]
+     fn single_weak_indicator_is_inconclusive() {
+         // e.g. an unexpected-shutdown event alone must not implicate the PSU.
+-        let e = vec![ev(RootCause::PowerInstability, Polarity::Supporting, "kp41", weight::WEAK)];
++        let e = vec![ev(
++            RootCause::PowerInstability,
++            Polarity::Supporting,
++            "kp41",
++            weight::WEAK,
++        )];
+         let s = score_hypothesis(RootCause::PowerInstability, &e);
+         assert_eq!(s.confidence, Confidence::Inconclusive);
+     }
+@@ -277,27 +286,66 @@ mod tests {
+     #[test]
+     fn single_rule_cannot_reach_high() {
+         let e = vec![
+-            ev(RootCause::GraphicsDriver, Polarity::Supporting, "a", weight::STRONG),
+-            ev(RootCause::GraphicsDriver, Polarity::Supporting, "a", weight::STRONG),
++            ev(
++                RootCause::GraphicsDriver,
++                Polarity::Supporting,
++                "a",
++                weight::STRONG,
++            ),
++            ev(
++                RootCause::GraphicsDriver,
++                Polarity::Supporting,
++                "a",
++                weight::STRONG,
++            ),
+         ];
+-        assert_eq!(score_hypothesis(RootCause::GraphicsDriver, &e).confidence, Confidence::Moderate);
++        assert_eq!(
++            score_hypothesis(RootCause::GraphicsDriver, &e).confidence,
++            Confidence::Moderate
++        );
+     }
+ 
+     #[test]
+     fn independent_rules_can_reach_high() {
+         let e = vec![
+-            ev(RootCause::GraphicsDriver, Polarity::Supporting, "a", weight::STRONG),
+-            ev(RootCause::GraphicsDriver, Polarity::Supporting, "b", weight::STRONG),
++            ev(
++                RootCause::GraphicsDriver,
++                Polarity::Supporting,
++                "a",
++                weight::STRONG,
++            ),
++            ev(
++                RootCause::GraphicsDriver,
++                Polarity::Supporting,
++                "b",
++                weight::STRONG,
++            ),
+         ];
+-        assert_eq!(score_hypothesis(RootCause::GraphicsDriver, &e).confidence, Confidence::High);
++        assert_eq!(
++            score_hypothesis(RootCause::GraphicsDriver, &e).confidence,
++            Confidence::High
++        );
+     }
+ 
+     #[test]
+     fn missing_evidence_reduces_confidence() {
+-        let base = vec![ev(RootCause::StorageFailure, Polarity::Supporting, "a", weight::STRONG)];
+-        assert_eq!(score_hypothesis(RootCause::StorageFailure, &base).confidence, Confidence::Moderate);
++        let base = vec![ev(
++            RootCause::StorageFailure,
++            Polarity::Supporting,
++            "a",
++            weight::STRONG,
++        )];
++        assert_eq!(
++            score_hypothesis(RootCause::StorageFailure, &base).confidence,
++            Confidence::Moderate
++        );
+         let mut with_missing = base;
+-        with_missing.push(ev(RootCause::StorageFailure, Polarity::Missing, "smart", weight::MODERATE));
++        with_missing.push(ev(
++            RootCause::StorageFailure,
++            Polarity::Missing,
++            "smart",
++            weight::MODERATE,
++        ));
+         assert_eq!(
+             score_hypothesis(RootCause::StorageFailure, &with_missing).confidence,
+             Confidence::Low
+@@ -307,16 +355,34 @@ mod tests {
+     #[test]
+     fn contradicting_evidence_reduces_confidence() {
+         let e = vec![
+-            ev(RootCause::CpuOverheating, Polarity::Supporting, "a", weight::STRONG),
+-            ev(RootCause::CpuOverheating, Polarity::Contradicting, "b", weight::STRONG),
++            ev(
++                RootCause::CpuOverheating,
++                Polarity::Supporting,
++                "a",
++                weight::STRONG,
++            ),
++            ev(
++                RootCause::CpuOverheating,
++                Polarity::Contradicting,
++                "b",
++                weight::STRONG,
++            ),
+         ];
+-        assert_eq!(score_hypothesis(RootCause::CpuOverheating, &e).confidence, Confidence::Inconclusive);
++        assert_eq!(
++            score_hypothesis(RootCause::CpuOverheating, &e).confidence,
++            Confidence::Inconclusive
++        );
+     }
+ 
+     #[test]
+     fn invalid_weights_are_ignored() {
+         let e = vec![
+-            ev(RootCause::RamInstability, Polarity::Supporting, "a", f64::NAN),
++            ev(
++                RootCause::RamInstability,
++                Polarity::Supporting,
++                "a",
++                f64::NAN,
++            ),
+             ev(RootCause::RamInstability, Polarity::Supporting, "b", -10.0),
+         ];
+         let s = score_hypothesis(RootCause::RamInstability, &e);
+@@ -327,8 +393,18 @@ mod tests {
+     #[test]
+     fn engine_ranks_hypotheses_and_keeps_alternatives() {
+         let rule = Fixed(vec![
+-            ev(RootCause::GraphicsDriver, Polarity::Supporting, "a", weight::STRONG),
+-            ev(RootCause::GpuOverheating, Polarity::Supporting, "b", weight::MODERATE),
++            ev(
++                RootCause::GraphicsDriver,
++                Polarity::Supporting,
++                "a",
++                weight::STRONG,
++            ),
++            ev(
++                RootCause::GpuOverheating,
++                Polarity::Supporting,
++                "b",
++                weight::MODERATE,
++            ),
+         ]);
+         let out = Engine::new(vec![Box::new(rule)]).analyze(&ctx());
+         assert_eq!(out.primary.cause, RootCause::GraphicsDriver);
+diff --git a/crates/crashlens-cli/src/main.rs b/crates/crashlens-cli/src/main.rs
+index ded1e7e..dd59390 100644
+--- a/crates/crashlens-cli/src/main.rs
++++ b/crates/crashlens-cli/src/main.rs
+@@ -14,7 +14,11 @@ use std::path::PathBuf;
+ use std::process::ExitCode;
+ 
+ #[derive(Parser)]
+-#[command(name = "crashlens", version, about = "CrashLens command-line interface")]
++#[command(
++    name = "crashlens",
++    version,
++    about = "CrashLens command-line interface"
++)]
+ struct Cli {
+     #[command(subcommand)]
+     command: Command,
+@@ -75,7 +79,12 @@ fn run(command: Command) -> Result<(), String> {
+     match command {
+         Command::Config { action } => match action {
+             ConfigCommand::Defaults => {
+-                print!("{}", Config::default().to_toml_string().map_err(|e| e.to_string())?);
++                print!(
++                    "{}",
++                    Config::default()
++                        .to_toml_string()
++                        .map_err(|e| e.to_string())?
++                );
+                 Ok(())
+             }
+             ConfigCommand::Validate { path } => {
+@@ -122,8 +131,14 @@ fn db_status(path: &std::path::Path) -> Result<(), String> {
+     let db = Database::open_read_only(path).map_err(|e| e.to_string())?;
+     let sizes = db.file_sizes();
+     println!("database:       {}", path.display());
+-    println!("schema version: {}", db.schema_version().map_err(|e| e.to_string())?);
+-    println!("journal mode:   {}", db.journal_mode().map_err(|e| e.to_string())?);
++    println!(
++        "schema version: {}",
++        db.schema_version().map_err(|e| e.to_string())?
++    );
++    println!(
++        "journal mode:   {}",
++        db.journal_mode().map_err(|e| e.to_string())?
++    );
+     println!(
+         "files:          db {} B, wal {} B, shm {} B, total {} B",
+         sizes.db_bytes,
+@@ -140,16 +155,27 @@ fn db_status(path: &std::path::Path) -> Result<(), String> {
+ 
+ fn snapshot() {
+     match crashlens_platform_windows::uptime_ms() {
+-        Reading::Available { value } => println!("uptime:            {:.1} h", value as f64 / 3_600_000.0),
++        Reading::Available { value } => {
++            println!("uptime:            {:.1} h", value as f64 / 3_600_000.0)
++        }
+         Reading::Unavailable { reason } => {
+-            println!("uptime:            unavailable ({:?}: {})", reason.kind, reason.detail)
++            println!(
++                "uptime:            unavailable ({:?}: {})",
++                reason.kind, reason.detail
++            )
+         }
+     }
+     match crashlens_platform_windows::memory_status() {
+         Reading::Available { value: m } => {
+             const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+-            println!("memory total:      {:.1} GiB", m.total_physical_bytes as f64 / GIB);
+-            println!("memory available:  {:.1} GiB", m.available_physical_bytes as f64 / GIB);
++            println!(
++                "memory total:      {:.1} GiB",
++                m.total_physical_bytes as f64 / GIB
++            );
++            println!(
++                "memory available:  {:.1} GiB",
++                m.available_physical_bytes as f64 / GIB
++            );
+             println!("memory load:       {} %", m.memory_load_pct);
+             println!(
+                 "commit:            {:.1} / {:.1} GiB",
+@@ -158,7 +184,10 @@ fn snapshot() {
+             );
+         }
+         Reading::Unavailable { reason } => {
+-            println!("memory:            unavailable ({:?}: {})", reason.kind, reason.detail)
++            println!(
++                "memory:            unavailable ({:?}: {})",
++                reason.kind, reason.detail
++            )
+         }
+     }
+ }
+diff --git a/crates/crashlens-core/src/config.rs b/crates/crashlens-core/src/config.rs
+index 5200e90..9fb66cb 100644
+--- a/crates/crashlens-core/src/config.rs
++++ b/crates/crashlens-core/src/config.rs
+@@ -247,7 +247,10 @@ impl Config {
+         )?;
+ 
+         let e = &self.enhanced;
+-        check(e.sample_secs >= 1, "enhanced.sample_secs must be at least 1")?;
++        check(
++            e.sample_secs >= 1,
++            "enhanced.sample_secs must be at least 1",
++        )?;
+         check(
+             (1..=3600).contains(&e.duration_secs),
+             "enhanced.duration_secs must be between 1 and 3600",
+diff --git a/crates/crashlens-core/src/events.rs b/crates/crashlens-core/src/events.rs
+index c6aa63b..a017962 100644
+--- a/crates/crashlens-core/src/events.rs
++++ b/crates/crashlens-core/src/events.rs
+@@ -87,53 +87,257 @@ use EventCategory as C;
+ 
+ pub const WATCHED_EVENTS: &[WatchedEvent] = &[
+     // Boot, shutdown and unexpected shutdown
+-    w(SYSTEM, "Microsoft-Windows-Kernel-General", 12, C::BootShutdown, "Operating system started"),
+-    w(SYSTEM, "Microsoft-Windows-Kernel-General", 13, C::BootShutdown, "Operating system is shutting down"),
+-    w(SYSTEM, "EventLog", 6005, C::BootShutdown, "Event Log service started"),
+-    w(SYSTEM, "EventLog", 6006, C::BootShutdown, "Event Log service stopped (clean shutdown)"),
+-    w(SYSTEM, "EventLog", 6009, C::BootShutdown, "OS version recorded at boot"),
+-    w(SYSTEM, "User32", 1074, C::BootShutdown, "Shutdown or restart initiated by a process or user"),
+-    w(SYSTEM, "Microsoft-Windows-Kernel-Power", 41, C::UnexpectedShutdown, "System rebooted without cleanly shutting down first"),
+-    w(SYSTEM, "EventLog", 6008, C::UnexpectedShutdown, "The previous system shutdown was unexpected"),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Kernel-General",
++        12,
++        C::BootShutdown,
++        "Operating system started",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Kernel-General",
++        13,
++        C::BootShutdown,
++        "Operating system is shutting down",
++    ),
++    w(
++        SYSTEM,
++        "EventLog",
++        6005,
++        C::BootShutdown,
++        "Event Log service started",
++    ),
++    w(
++        SYSTEM,
++        "EventLog",
++        6006,
++        C::BootShutdown,
++        "Event Log service stopped (clean shutdown)",
++    ),
++    w(
++        SYSTEM,
++        "EventLog",
++        6009,
++        C::BootShutdown,
++        "OS version recorded at boot",
++    ),
++    w(
++        SYSTEM,
++        "User32",
++        1074,
++        C::BootShutdown,
++        "Shutdown or restart initiated by a process or user",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Kernel-Power",
++        41,
++        C::UnexpectedShutdown,
++        "System rebooted without cleanly shutting down first",
++    ),
++    w(
++        SYSTEM,
++        "EventLog",
++        6008,
++        C::UnexpectedShutdown,
++        "The previous system shutdown was unexpected",
++    ),
+     // Bug checks and dumps
+-    w(SYSTEM, "Microsoft-Windows-WER-SystemErrorReporting", 1001, C::BugCheck, "The computer rebooted from a bug check"),
+-    w(SYSTEM, "volmgr", 46, C::DumpFailure, "Crash dump initialization failed"),
+-    w(SYSTEM, "volmgr", 161, C::DumpFailure, "Dump file creation failed"),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WER-SystemErrorReporting",
++        1001,
++        C::BugCheck,
++        "The computer rebooted from a bug check",
++    ),
++    w(
++        SYSTEM,
++        "volmgr",
++        46,
++        C::DumpFailure,
++        "Crash dump initialization failed",
++    ),
++    w(
++        SYSTEM,
++        "volmgr",
++        161,
++        C::DumpFailure,
++        "Dump file creation failed",
++    ),
+     // Hardware errors (WHEA)
+-    w(SYSTEM, "Microsoft-Windows-WHEA-Logger", 1, C::HardwareError, "WHEA hardware error"),
+-    w(SYSTEM, "Microsoft-Windows-WHEA-Logger", 17, C::HardwareError, "WHEA corrected PCI Express error"),
+-    w(SYSTEM, "Microsoft-Windows-WHEA-Logger", 18, C::HardwareError, "WHEA fatal hardware error (machine check)"),
+-    w(SYSTEM, "Microsoft-Windows-WHEA-Logger", 19, C::HardwareError, "WHEA corrected hardware error"),
+-    w(SYSTEM, "Microsoft-Windows-WHEA-Logger", 20, C::HardwareError, "WHEA fatal hardware error"),
+-    w(SYSTEM, "Microsoft-Windows-WHEA-Logger", 46, C::HardwareError, "WHEA memory error"),
+-    w(SYSTEM, "Microsoft-Windows-WHEA-Logger", 47, C::HardwareError, "WHEA corrected memory error"),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WHEA-Logger",
++        1,
++        C::HardwareError,
++        "WHEA hardware error",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WHEA-Logger",
++        17,
++        C::HardwareError,
++        "WHEA corrected PCI Express error",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WHEA-Logger",
++        18,
++        C::HardwareError,
++        "WHEA fatal hardware error (machine check)",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WHEA-Logger",
++        19,
++        C::HardwareError,
++        "WHEA corrected hardware error",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WHEA-Logger",
++        20,
++        C::HardwareError,
++        "WHEA fatal hardware error",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WHEA-Logger",
++        46,
++        C::HardwareError,
++        "WHEA memory error",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-WHEA-Logger",
++        47,
++        C::HardwareError,
++        "WHEA corrected memory error",
++    ),
+     // Display driver
+-    w(SYSTEM, "Display", 4101, C::DisplayDriver, "Display driver stopped responding and recovered (TDR)"),
++    w(
++        SYSTEM,
++        "Display",
++        4101,
++        C::DisplayDriver,
++        "Display driver stopped responding and recovered (TDR)",
++    ),
+     // Storage
+     w(SYSTEM, "disk", 7, C::Storage, "Device has a bad block"),
+     w(SYSTEM, "disk", 11, C::Storage, "Controller error on disk"),
+-    w(SYSTEM, "disk", 51, C::Storage, "Error detected during a paging operation"),
++    w(
++        SYSTEM,
++        "disk",
++        51,
++        C::Storage,
++        "Error detected during a paging operation",
++    ),
+     w(SYSTEM, "disk", 153, C::Storage, "IO operation retried"),
+-    w(SYSTEM, "Microsoft-Windows-Ntfs", 55, C::Storage, "File system structure corruption detected"),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Ntfs",
++        55,
++        C::Storage,
++        "File system structure corruption detected",
++    ),
+     w(SYSTEM, "stornvme", 11, C::Storage, "NVMe controller error"),
+-    w(SYSTEM, "stornvme", 129, C::Storage, "NVMe reset issued to device"),
+-    w(SYSTEM, "storahci", 129, C::Storage, "AHCI reset issued to device"),
++    w(
++        SYSTEM,
++        "stornvme",
++        129,
++        C::Storage,
++        "NVMe reset issued to device",
++    ),
++    w(
++        SYSTEM,
++        "storahci",
++        129,
++        C::Storage,
++        "AHCI reset issued to device",
++    ),
+     // Resource exhaustion
+-    w(SYSTEM, "Microsoft-Windows-Resource-Exhaustion-Detector", 2004, C::ResourceExhaustion, "Low virtual memory condition"),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Resource-Exhaustion-Detector",
++        2004,
++        C::ResourceExhaustion,
++        "Low virtual memory condition",
++    ),
+     // Drivers
+-    w(SYSTEM, "Microsoft-Windows-UserPnp", 20001, C::DriverChange, "Driver installation for a device"),
+-    w(SYSTEM, "Microsoft-Windows-UserPnp", 20003, C::DriverChange, "Driver service added for a device"),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-UserPnp",
++        20001,
++        C::DriverChange,
++        "Driver installation for a device",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-UserPnp",
++        20003,
++        C::DriverChange,
++        "Driver service added for a device",
++    ),
+     // Power transitions
+-    w(SYSTEM, "Microsoft-Windows-Kernel-Power", 42, C::PowerTransition, "System is entering sleep"),
+-    w(SYSTEM, "Microsoft-Windows-Kernel-Power", 107, C::PowerTransition, "System resumed from sleep"),
+-    w(SYSTEM, "Microsoft-Windows-Power-Troubleshooter", 1, C::PowerTransition, "System returned from a low power state"),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Kernel-Power",
++        42,
++        C::PowerTransition,
++        "System is entering sleep",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Kernel-Power",
++        107,
++        C::PowerTransition,
++        "System resumed from sleep",
++    ),
++    w(
++        SYSTEM,
++        "Microsoft-Windows-Power-Troubleshooter",
++        1,
++        C::PowerTransition,
++        "System returned from a low power state",
++    ),
+     // Services
+-    w(SYSTEM, "Service Control Manager", 7031, C::ServiceFailure, "Service terminated unexpectedly (recovery action taken)"),
+-    w(SYSTEM, "Service Control Manager", 7034, C::ServiceFailure, "Service terminated unexpectedly"),
++    w(
++        SYSTEM,
++        "Service Control Manager",
++        7031,
++        C::ServiceFailure,
++        "Service terminated unexpectedly (recovery action taken)",
++    ),
++    w(
++        SYSTEM,
++        "Service Control Manager",
++        7034,
++        C::ServiceFailure,
++        "Service terminated unexpectedly",
++    ),
+     // Applications
+-    w(APPLICATION, "Application Error", 1000, C::ApplicationFailure, "Application crash"),
+-    w(APPLICATION, "Application Hang", 1002, C::ApplicationFailure, "Application hang"),
+-    w(APPLICATION, "Windows Error Reporting", 1001, C::ApplicationFailure, "Windows Error Reporting fault bucket"),
++    w(
++        APPLICATION,
++        "Application Error",
++        1000,
++        C::ApplicationFailure,
++        "Application crash",
++    ),
++    w(
++        APPLICATION,
++        "Application Hang",
++        1002,
++        C::ApplicationFailure,
++        "Application hang",
++    ),
++    w(
++        APPLICATION,
++        "Windows Error Reporting",
++        1001,
++        C::ApplicationFailure,
++        "Windows Error Reporting fault bucket",
++    ),
+ ];
+ 
+ /// Finds the catalog entry for a received event. Windows channel and
+@@ -181,7 +385,8 @@ mod tests {
+ 
+     #[test]
+     fn id_1001_depends_on_provider() {
+-        let bugcheck = lookup("System", "Microsoft-Windows-WER-SystemErrorReporting", 1001).unwrap();
++        let bugcheck =
++            lookup("System", "Microsoft-Windows-WER-SystemErrorReporting", 1001).unwrap();
+         let wer = lookup("Application", "Windows Error Reporting", 1001).unwrap();
+         assert_eq!(bugcheck.category, EventCategory::BugCheck);
+         assert_eq!(wer.category, EventCategory::ApplicationFailure);
+diff --git a/crates/crashlens-core/src/reading.rs b/crates/crashlens-core/src/reading.rs
+index 45fcce3..91fb590 100644
+--- a/crates/crashlens-core/src/reading.rs
++++ b/crates/crashlens-core/src/reading.rs
+@@ -77,7 +77,8 @@ mod tests {
+ 
+     #[test]
+     fn unavailable_has_no_value_and_keeps_reason() {
+-        let r: Reading<f64> = Reading::unavailable(UnavailableKind::RequiresElevation, "MSR access");
++        let r: Reading<f64> =
++            Reading::unavailable(UnavailableKind::RequiresElevation, "MSR access");
+         assert!(r.value().is_none());
+         assert!(!r.is_available());
+         match r.map(|v| v * 2.0) {
+diff --git a/crates/crashlens-core/src/time.rs b/crates/crashlens-core/src/time.rs
+index 3105eee..f01c161 100644
+--- a/crates/crashlens-core/src/time.rs
++++ b/crates/crashlens-core/src/time.rs
+@@ -59,7 +59,10 @@ mod tests {
+     #[test]
+     fn filetime_unix_epoch_is_zero() {
+         // 1970-01-01T00:00:00Z as FILETIME.
+-        assert_eq!(UtcMillis::from_filetime(116_444_736_000_000_000), UtcMillis(0));
++        assert_eq!(
++            UtcMillis::from_filetime(116_444_736_000_000_000),
++            UtcMillis(0)
++        );
+     }
+ 
+     #[test]
+@@ -76,7 +79,10 @@ mod tests {
+ 
+     #[test]
+     fn window_arithmetic_saturates() {
+-        assert_eq!(UtcMillis(i64::MAX).saturating_add_secs(10), UtcMillis(i64::MAX));
++        assert_eq!(
++            UtcMillis(i64::MAX).saturating_add_secs(10),
++            UtcMillis(i64::MAX)
++        );
+         assert_eq!(UtcMillis(10_000).saturating_sub_secs(5), UtcMillis(5_000));
+     }
+ }
+diff --git a/crates/crashlens-ipc/src/lib.rs b/crates/crashlens-ipc/src/lib.rs
+index 629a777..1633d6f 100644
+--- a/crates/crashlens-ipc/src/lib.rs
++++ b/crates/crashlens-ipc/src/lib.rs
+@@ -41,7 +41,9 @@ impl Request {
+     pub fn is_privileged(&self) -> bool {
+         matches!(
+             self,
+-            Self::SetMonitoringPaused { .. } | Self::ApplyConfig { .. } | Self::RequestAnalysis { .. }
++            Self::SetMonitoringPaused { .. }
++                | Self::ApplyConfig { .. }
++                | Self::RequestAnalysis { .. }
+         )
+     }
+ 
+@@ -104,7 +106,8 @@ pub fn encode_frame<T: Serialize>(envelope: &Envelope<T>) -> Result<Vec<u8>, Pro
+     if payload.len() > MAX_FRAME_BYTES {
+         return Err(ProtocolError::FrameTooLarge(payload.len()));
+     }
+-    let len = u32::try_from(payload.len()).map_err(|_| ProtocolError::FrameTooLarge(payload.len()))?;
++    let len =
++        u32::try_from(payload.len()).map_err(|_| ProtocolError::FrameTooLarge(payload.len()))?;
+     let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
+     out.extend_from_slice(&len.to_le_bytes());
+     out.extend_from_slice(&payload);
+@@ -188,47 +191,71 @@ mod tests {
+             },
+         };
+         let frame = encode_frame(&original).unwrap();
+-        assert_eq!(decode_payload::<Response>(payload_of(&frame)).unwrap(), original);
++        assert_eq!(
++            decode_payload::<Response>(payload_of(&frame)).unwrap(),
++            original
++        );
+     }
+ 
+     #[test]
+     fn oversized_and_empty_headers_are_rejected() {
+         let too_big = u32::try_from(MAX_FRAME_BYTES + 1).unwrap().to_le_bytes();
+-        assert!(matches!(parse_header(too_big), Err(ProtocolError::FrameTooLarge(_))));
++        assert!(matches!(
++            parse_header(too_big),
++            Err(ProtocolError::FrameTooLarge(_))
++        ));
+         assert_eq!(parse_header([0; 4]), Err(ProtocolError::EmptyFrame));
+     }
+ 
+     #[test]
+     fn wrong_version_is_rejected_before_body_parsing() {
+         let p = br#"{"version":99,"request_id":1,"body":{"type":"from_the_future"}}"#;
+-        assert_eq!(decode_request(p), Err(ProtocolError::UnsupportedVersion(99)));
++        assert_eq!(
++            decode_request(p),
++            Err(ProtocolError::UnsupportedVersion(99))
++        );
+     }
+ 
+     #[test]
+     fn unknown_request_type_is_malformed() {
+         let p = br#"{"version":1,"request_id":1,"body":{"type":"format_disk"}}"#;
+-        assert!(matches!(decode_request(p), Err(ProtocolError::Malformed(_))));
++        assert!(matches!(
++            decode_request(p),
++            Err(ProtocolError::Malformed(_))
++        ));
+     }
+ 
+     #[test]
+     fn unknown_envelope_field_is_malformed() {
+         let p = br#"{"version":1,"request_id":1,"body":{"type":"get_status"},"admin":true}"#;
+-        assert!(matches!(decode_request(p), Err(ProtocolError::Malformed(_))));
++        assert!(matches!(
++            decode_request(p),
++            Err(ProtocolError::Malformed(_))
++        ));
+     }
+ 
+     #[test]
+     fn non_json_is_malformed() {
+-        assert!(matches!(decode_request(b"\xff\xfe"), Err(ProtocolError::Malformed(_))));
++        assert!(matches!(
++            decode_request(b"\xff\xfe"),
++            Err(ProtocolError::Malformed(_))
++        ));
+     }
+ 
+     #[test]
+     fn invalid_fields_are_rejected() {
+         let bad_id = encode_frame(&request(Request::RequestAnalysis { incident_id: 0 })).unwrap();
+-        assert!(matches!(decode_request(payload_of(&bad_id)), Err(ProtocolError::InvalidField(_))));
++        assert!(matches!(
++            decode_request(payload_of(&bad_id)),
++            Err(ProtocolError::InvalidField(_))
++        ));
+ 
+         let huge = "x".repeat(MAX_CONFIG_TOML_BYTES + 1);
+         let bad_cfg = encode_frame(&request(Request::ApplyConfig { toml: huge })).unwrap();
+-        assert!(matches!(decode_request(payload_of(&bad_cfg)), Err(ProtocolError::InvalidField(_))));
++        assert!(matches!(
++            decode_request(payload_of(&bad_cfg)),
++            Err(ProtocolError::InvalidField(_))
++        ));
+     }
+ 
+     #[test]
+@@ -236,7 +263,10 @@ mod tests {
+         assert!(!Request::GetStatus.is_privileged());
+         assert!(!Request::GetLatestMetrics.is_privileged());
+         assert!(Request::SetMonitoringPaused { paused: false }.is_privileged());
+-        assert!(Request::ApplyConfig { toml: String::new() }.is_privileged());
++        assert!(Request::ApplyConfig {
++            toml: String::new()
++        }
++        .is_privileged());
+         assert!(Request::RequestAnalysis { incident_id: 1 }.is_privileged());
+     }
+ }
+diff --git a/crates/crashlens-service/src/main.rs b/crates/crashlens-service/src/main.rs
+index baf4081..f52c347 100644
+--- a/crates/crashlens-service/src/main.rs
++++ b/crates/crashlens-service/src/main.rs
+@@ -83,7 +83,10 @@ fn run_check(args: &Args, config: &Config) -> Result<(), String> {
+     let integrity = db.quick_check().map_err(|e| e.to_string())?;
+     let sizes = db.file_sizes();
+ 
+-    println!("CrashLens service check (version {})", crashlens_core::VERSION);
++    println!(
++        "CrashLens service check (version {})",
++        crashlens_core::VERSION
++    );
+     println!("  configuration:  ok");
+     println!("  database:       {}", db_path.display());
+     println!(
+@@ -91,7 +94,10 @@ fn run_check(args: &Args, config: &Config) -> Result<(), String> {
+         report.to_version(),
+         report.applied
+     );
+-    println!("  journal mode:   {}", db.journal_mode().map_err(|e| e.to_string())?);
++    println!(
++        "  journal mode:   {}",
++        db.journal_mode().map_err(|e| e.to_string())?
++    );
+     println!(
+         "  files:          db {} B, wal {} B, shm {} B (budget {} MB)",
+         sizes.db_bytes, sizes.wal_bytes, sizes.shm_bytes, config.storage.budget_mb
+diff --git a/crates/crashlens-storage/src/budget.rs b/crates/crashlens-storage/src/budget.rs
+index e78a63e..9340a54 100644
+--- a/crates/crashlens-storage/src/budget.rs
++++ b/crates/crashlens-storage/src/budget.rs
+@@ -233,8 +233,11 @@ fn cutoff_for(conn: &Connection, step: &Step, table: &str, now: i64) -> Result<O
+ fn used_bytes(db: &Database, checkpoint_busy: bool) -> Result<u64> {
+     let page_size: i64 = db.conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+     let pages: i64 = db.conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+-    let free: i64 = db.conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+-    let live = u64::try_from(pages.saturating_sub(free).max(0).saturating_mul(page_size)).unwrap_or(0);
++    let free: i64 = db
++        .conn
++        .query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
++    let live =
++        u64::try_from(pages.saturating_sub(free).max(0).saturating_mul(page_size)).unwrap_or(0);
+     let sizes = db.file_sizes();
+     let wal = if checkpoint_busy { 0 } else { sizes.wal_bytes };
+     Ok(live + sizes.shm_bytes + wal)
+@@ -295,7 +298,11 @@ mod tests {
+ 
+     fn raw_count(db: &Database) -> i64 {
+         db.conn
+-            .query_row("SELECT COUNT(*) FROM cpu_metrics WHERE resolution_s = 0", [], |r| r.get(0))
++            .query_row(
++                "SELECT COUNT(*) FROM cpu_metrics WHERE resolution_s = 0",
++                [],
++                |r| r.get(0),
++            )
+             .unwrap()
+     }
+ 
+@@ -328,10 +335,16 @@ mod tests {
+         let limit = 768 * 1024;
+         let report = enforce(&mut db, &budget(limit), &retention_policy(), now).unwrap();
+ 
+-        assert!(report.size_before_bytes > limit, "fixture must start over budget: {report:?}");
++        assert!(
++            report.size_before_bytes > limit,
++            "fixture must start over budget: {report:?}"
++        );
+         assert!(report.deleted_rows > 0);
+         assert!(!report.over_budget, "{report:?}");
+-        assert!(report.size_after_bytes <= limit, "files not shrunk: {report:?}");
++        assert!(
++            report.size_after_bytes <= limit,
++            "files not shrunk: {report:?}"
++        );
+         // Protected window [T0+30min, T0+70min] at 4 s spacing.
+         let kept_in_window: i64 = db
+             .conn
+@@ -361,7 +374,13 @@ mod tests {
+                 )
+                 .unwrap();
+         }
+-        let report = enforce(&mut db, &budget(64 * 1024), &retention_policy(), UtcMillis(now)).unwrap();
++        let report = enforce(
++            &mut db,
++            &budget(64 * 1024),
++            &retention_policy(),
++            UtcMillis(now),
++        )
++        .unwrap();
+         assert!(report.over_budget);
+         assert_eq!(raw_count(&db), 100, "rows not yet rolled up must survive");
+     }
+@@ -370,9 +389,18 @@ mod tests {
+     fn under_budget_database_is_untouched() {
+         let (_d, mut db) = open();
+         db.conn
+-            .execute("INSERT INTO cpu_metrics (ts_utc_ms, resolution_s) VALUES (?1, 0)", [T0])
++            .execute(
++                "INSERT INTO cpu_metrics (ts_utc_ms, resolution_s) VALUES (?1, 0)",
++                [T0],
++            )
+             .unwrap();
+-        let report = enforce(&mut db, &budget(100 * 1024 * 1024), &retention_policy(), UtcMillis(T0)).unwrap();
++        let report = enforce(
++            &mut db,
++            &budget(100 * 1024 * 1024),
++            &retention_policy(),
++            UtcMillis(T0),
++        )
++        .unwrap();
+         assert_eq!(report.deleted_rows, 0);
+         assert!(!report.over_budget);
+         assert_eq!(raw_count(&db), 1);
+@@ -397,7 +425,10 @@ mod tests {
+         ];
+         for step in STEPS {
+             for table in step.tables {
+-                assert!(!EVIDENCE.contains(table), "budget step deletes from {table}");
++                assert!(
++                    !EVIDENCE.contains(table),
++                    "budget step deletes from {table}"
++                );
+             }
+         }
+     }
+diff --git a/crates/crashlens-storage/src/lib.rs b/crates/crashlens-storage/src/lib.rs
+index 9342ad3..c782fc9 100644
+--- a/crates/crashlens-storage/src/lib.rs
++++ b/crates/crashlens-storage/src/lib.rs
+@@ -167,7 +167,9 @@ impl Database {
+             }
+             let v: Option<i64> =
+                 self.conn
+-                    .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))?;
++                    .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
++                        r.get(0)
++                    })?;
+             return Ok(v.unwrap_or(0));
+         }
+         migrations::current_version(&self.conn)
+@@ -181,7 +183,9 @@ impl Database {
+ 
+     /// Runs `PRAGMA quick_check`.
+     pub fn quick_check(&self) -> Result<IntegrityStatus> {
+-        let first: String = self.conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
++        let first: String = self
++            .conn
++            .query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+         if first.eq_ignore_ascii_case("ok") {
+             Ok(IntegrityStatus::Ok)
+         } else {
+@@ -226,12 +230,10 @@ fn configure_writer(conn: &Connection) -> Result<()> {
+     // 2 = FULL: every commit is fsynced. Benchmark before relaxing.
+     conn.pragma_update(None, "synchronous", 2_i64)?;
+     conn.pragma_update(None, "foreign_keys", true)?;
+-    let _limit: i64 = conn.pragma_update_and_check(
+-        None,
+-        "journal_size_limit",
+-        JOURNAL_SIZE_LIMIT_BYTES,
+-        |r| r.get(0),
+-    )?;
++    let _limit: i64 =
++        conn.pragma_update_and_check(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES, |r| {
++            r.get(0)
++        })?;
+     Ok(())
+ }
+ 
+@@ -314,11 +316,17 @@ mod tests {
+     fn writer_uses_wal_full_sync_and_foreign_keys() -> TestResult {
+         let (_dir, db) = fresh()?;
+         assert_eq!(db.journal_mode()?.to_ascii_lowercase(), "wal");
+-        let sync: i64 = db.connection().query_row("PRAGMA synchronous", [], |r| r.get(0))?;
++        let sync: i64 = db
++            .connection()
++            .query_row("PRAGMA synchronous", [], |r| r.get(0))?;
+         assert_eq!(sync, 2, "synchronous must be FULL (2)");
+-        let fk: i64 = db.connection().query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
++        let fk: i64 = db
++            .connection()
++            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+         assert_eq!(fk, 1);
+-        let vacuum: i64 = db.connection().query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
++        let vacuum: i64 = db
++            .connection()
++            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+         assert_eq!(vacuum, 2, "new databases must use incremental auto-vacuum");
+         Ok(())
+     }
+@@ -366,7 +374,10 @@ mod tests {
+             "INSERT INTO schema_migrations (version, name, checksum, applied_utc_ms) VALUES (9999, 'future', 'x', 0)",
+             [],
+         )?;
+-        assert!(matches!(db.migrate(), Err(StorageError::SchemaTooNew { found: 9999, .. })));
++        assert!(matches!(
++            db.migrate(),
++            Err(StorageError::SchemaTooNew { found: 9999, .. })
++        ));
+         Ok(())
+     }
+ 
+@@ -385,9 +396,11 @@ mod tests {
+             // Dropped without commit: simulates an interrupted write.
+         }
+         let db = Database::open_writer(&path)?;
+-        let n: i64 = db
+-            .connection()
+-            .query_row("SELECT COUNT(*) FROM application_settings", [], |r| r.get(0))?;
++        let n: i64 =
++            db.connection()
++                .query_row("SELECT COUNT(*) FROM application_settings", [], |r| {
++                    r.get(0)
++                })?;
+         assert_eq!(n, 0);
+         assert_eq!(db.quick_check()?, IntegrityStatus::Ok);
+         Ok(())
+@@ -446,7 +459,10 @@ mod tests {
+              VALUES (?1, 'unknown', 'missing', 'test', 1.0, 'no dump')",
+             params![result],
+         )?;
+-        c.execute("DELETE FROM crash_incidents WHERE id = ?1", params![incident])?;
++        c.execute(
++            "DELETE FROM crash_incidents WHERE id = ?1",
++            params![incident],
++        )?;
+         let n: i64 = c.query_row("SELECT COUNT(*) FROM analysis_evidence", [], |r| r.get(0))?;
+         assert_eq!(n, 0);
+         Ok(())
+@@ -462,7 +478,8 @@ mod tests {
+             [],
+         )?;
+         let incident = c.last_insert_rowid();
+-        let insert = "INSERT INTO analysis_results (crash_incident_id, analyzer_version, ruleset_version,
++        let insert =
++            "INSERT INTO analysis_results (crash_incident_id, analyzer_version, ruleset_version,
+                           analyzed_utc_ms, classification, primary_cause, confidence, is_current)
+                       VALUES (?1, '0.1.0', 0, 0, 'blue_screen', 'unknown', 'inconclusive', 1)";
+         c.execute(insert, params![incident])?;
+diff --git a/crates/crashlens-storage/src/maintenance.rs b/crates/crashlens-storage/src/maintenance.rs
+index ac5b353..c462405 100644
+--- a/crates/crashlens-storage/src/maintenance.rs
++++ b/crates/crashlens-storage/src/maintenance.rs
+@@ -31,7 +31,11 @@ pub struct MaintenanceReport {
+     pub budget: BudgetReport,
+ }
+ 
+-pub fn run(db: &mut Database, policy: &MaintenancePolicy, now: UtcMillis) -> Result<MaintenanceReport> {
++pub fn run(
++    db: &mut Database,
++    policy: &MaintenancePolicy,
++    now: UtcMillis,
++) -> Result<MaintenanceReport> {
+     let retention = retention::run(&mut db.conn, &policy.retention, now)?;
+     let budget = budget::enforce(db, &policy.budget, &policy.retention, now)?;
+     Ok(MaintenanceReport {
+diff --git a/crates/crashlens-storage/src/migrations.rs b/crates/crashlens-storage/src/migrations.rs
+index bab7edf..bca3c93 100644
+--- a/crates/crashlens-storage/src/migrations.rs
++++ b/crates/crashlens-storage/src/migrations.rs
+@@ -54,8 +54,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
+ 
+ pub(crate) fn current_version(conn: &Connection) -> Result<i64> {
+     conn.execute_batch(CREATE_MIGRATIONS_TABLE)?;
+-    let v: Option<i64> =
+-        conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))?;
++    let v: Option<i64> = conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
++        r.get(0)
++    })?;
+     Ok(v.unwrap_or(0))
+ }
+ 
+@@ -109,7 +110,12 @@ pub(crate) fn apply(conn: &mut Connection) -> Result<MigrationReport> {
+         tx.execute(
+             "INSERT INTO schema_migrations (version, name, checksum, applied_utc_ms)
+              VALUES (?1, ?2, ?3, ?4)",
+-            params![m.version, m.name, checksum(m.sql), UtcMillis::now().as_i64()],
++            params![
++                m.version,
++                m.name,
++                checksum(m.sql),
++                UtcMillis::now().as_i64()
++            ],
+         )?;
+         tx.commit()?;
+         tracing::info!(version = m.version, name = m.name, "applied migration");
+diff --git a/crates/crashlens-storage/src/retention.rs b/crates/crashlens-storage/src/retention.rs
+index 14eaf59..933d006 100644
+--- a/crates/crashlens-storage/src/retention.rs
++++ b/crates/crashlens-storage/src/retention.rs
+@@ -135,7 +135,10 @@ const AGGREGATED: &[AggSpec] = &[
+         keys: &["service_session_id"],
+         values: &[
+             ("uptime_ms", "MAX(uptime_ms)"),
+-            ("process_count", "CAST(ROUND(AVG(process_count)) AS INTEGER)"),
++            (
++                "process_count",
++                "CAST(ROUND(AVG(process_count)) AS INTEGER)",
++            ),
+             ("thread_count", "CAST(ROUND(AVG(thread_count)) AS INTEGER)"),
+             ("handle_count", "CAST(ROUND(AVG(handle_count)) AS INTEGER)"),
+         ],
+@@ -161,7 +164,10 @@ const AGGREGATED: &[AggSpec] = &[
+             ("usage_pct_max", "MAX(COALESCE(usage_pct_max, usage_pct))"),
+             ("temp_c", "AVG(temp_c)"),
+             ("temp_c_max", "MAX(COALESCE(temp_c_max, temp_c))"),
+-            ("vram_used_bytes", "CAST(ROUND(AVG(vram_used_bytes)) AS INTEGER)"),
++            (
++                "vram_used_bytes",
++                "CAST(ROUND(AVG(vram_used_bytes)) AS INTEGER)",
++            ),
+             ("vram_total_bytes", "MAX(vram_total_bytes)"),
+             ("power_w", "AVG(power_w)"),
+             ("core_clock_mhz", "AVG(core_clock_mhz)"),
+@@ -172,10 +178,19 @@ const AGGREGATED: &[AggSpec] = &[
+         keys: &["service_session_id"],
+         values: &[
+             ("total_bytes", "MAX(total_bytes)"),
+-            ("available_bytes", "CAST(ROUND(AVG(available_bytes)) AS INTEGER)"),
+-            ("available_bytes_min", "MIN(COALESCE(available_bytes_min, available_bytes))"),
++            (
++                "available_bytes",
++                "CAST(ROUND(AVG(available_bytes)) AS INTEGER)",
++            ),
++            (
++                "available_bytes_min",
++                "MIN(COALESCE(available_bytes_min, available_bytes))",
++            ),
+             ("load_pct", "AVG(load_pct)"),
+-            ("commit_used_bytes", "CAST(ROUND(AVG(commit_used_bytes)) AS INTEGER)"),
++            (
++                "commit_used_bytes",
++                "CAST(ROUND(AVG(commit_used_bytes)) AS INTEGER)",
++            ),
+             ("commit_limit_bytes", "MAX(commit_limit_bytes)"),
+             ("hard_faults_per_s", "AVG(hard_faults_per_s)"),
+         ],
+@@ -189,7 +204,10 @@ const AGGREGATED: &[AggSpec] = &[
+             ("read_bytes_per_s", "AVG(read_bytes_per_s)"),
+             ("write_bytes_per_s", "AVG(write_bytes_per_s)"),
+             ("avg_latency_ms", "AVG(avg_latency_ms)"),
+-            ("avg_latency_ms_max", "MAX(COALESCE(avg_latency_ms_max, avg_latency_ms))"),
++            (
++                "avg_latency_ms_max",
++                "MAX(COALESCE(avg_latency_ms_max, avg_latency_ms))",
++            ),
+             ("queue_length", "AVG(queue_length)"),
+             ("temp_c", "AVG(temp_c)"),
+             ("free_bytes", "MIN(free_bytes)"),
+@@ -197,7 +215,13 @@ const AGGREGATED: &[AggSpec] = &[
+     },
+     AggSpec {
+         table: "sensor_readings",
+-        keys: &["service_session_id", "provider", "sensor_key", "kind", "unit"],
++        keys: &[
++            "service_session_id",
++            "provider",
++            "sensor_key",
++            "kind",
++            "unit",
++        ],
+         values: &[
+             ("value", "AVG(value)"),
+             (
+@@ -212,7 +236,11 @@ const AGGREGATED: &[AggSpec] = &[
+ const RAW_ONLY: &[&str] = &["process_metrics"];
+ 
+ /// Runs one maintenance pass: aggregation, then pruning.
+-pub fn run(conn: &mut Connection, policy: &RetentionPolicy, now: UtcMillis) -> Result<RetentionReport> {
++pub fn run(
++    conn: &mut Connection,
++    policy: &RetentionPolicy,
++    now: UtcMillis,
++) -> Result<RetentionReport> {
+     let now = now.as_i64();
+     let mut report = RetentionReport::default();
+ 
+@@ -258,7 +286,11 @@ pub(crate) fn is_aggregated(table: &str) -> bool {
+ }
+ 
+ /// End (exclusive, UTC ms) of the last aggregated bucket for this tier.
+-pub(crate) fn get_watermark(conn: &Connection, table: &str, resolution_s: i64) -> Result<Option<i64>> {
++pub(crate) fn get_watermark(
++    conn: &Connection,
++    table: &str,
++    resolution_s: i64,
++) -> Result<Option<i64>> {
+     let key = watermark_key(table, resolution_s);
+     let value: Option<String> = conn
+         .query_row(
+@@ -289,7 +321,10 @@ fn aggregate(
+         Some(wm) => wm,
+         None => {
+             let min_ts: Option<i64> = conn.query_row(
+-                &format!("SELECT MIN(ts_utc_ms) FROM {} WHERE resolution_s = ?1", spec.table),
++                &format!(
++                    "SELECT MIN(ts_utc_ms) FROM {} WHERE resolution_s = ?1",
++                    spec.table
++                ),
+                 [source_res],
+                 |r| r.get(0),
+             )?;
+@@ -525,14 +560,46 @@ mod tests {
+     fn every_table_spec_produces_valid_sql() {
+         let (_d, mut db) = db();
+         let c = &db.conn;
+-        c.execute("INSERT INTO system_metrics (ts_utc_ms, process_count) VALUES (?1, 101)", [T0]).unwrap();
+-        c.execute("INSERT INTO system_metrics (ts_utc_ms, process_count) VALUES (?1, 102)", [T0 + 5_000]).unwrap();
+-        c.execute("INSERT INTO cpu_metrics (ts_utc_ms, usage_pct, throttled) VALUES (?1, 5.0, 1)", [T0]).unwrap();
+-        c.execute("INSERT INTO gpu_metrics (ts_utc_ms, gpu_index, vram_used_bytes) VALUES (?1, 0, 3)", [T0]).unwrap();
+-        c.execute("INSERT INTO memory_metrics (ts_utc_ms, available_bytes) VALUES (?1, 1)", [T0]).unwrap();
+-        c.execute("INSERT INTO memory_metrics (ts_utc_ms, available_bytes) VALUES (?1, 2)", [T0 + 5_000]).unwrap();
+-        c.execute("INSERT INTO disk_metrics (ts_utc_ms, disk_key, busy_pct) VALUES (?1, 'd0', 1.0)", [T0]).unwrap();
+-        c.execute("INSERT INTO disk_metrics (ts_utc_ms, disk_key, busy_pct) VALUES (?1, 'd1', 2.0)", [T0]).unwrap();
++        c.execute(
++            "INSERT INTO system_metrics (ts_utc_ms, process_count) VALUES (?1, 101)",
++            [T0],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO system_metrics (ts_utc_ms, process_count) VALUES (?1, 102)",
++            [T0 + 5_000],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO cpu_metrics (ts_utc_ms, usage_pct, throttled) VALUES (?1, 5.0, 1)",
++            [T0],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO gpu_metrics (ts_utc_ms, gpu_index, vram_used_bytes) VALUES (?1, 0, 3)",
++            [T0],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO memory_metrics (ts_utc_ms, available_bytes) VALUES (?1, 1)",
++            [T0],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO memory_metrics (ts_utc_ms, available_bytes) VALUES (?1, 2)",
++            [T0 + 5_000],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO disk_metrics (ts_utc_ms, disk_key, busy_pct) VALUES (?1, 'd0', 1.0)",
++            [T0],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO disk_metrics (ts_utc_ms, disk_key, busy_pct) VALUES (?1, 'd1', 2.0)",
++            [T0],
++        )
++        .unwrap();
+         c.execute(
+             "INSERT INTO sensor_readings (ts_utc_ms, provider, sensor_key, kind, unavailable_reason)
+              VALUES (?1, 'acpi', 'tz0', 'temperature', 'not exposed')",
+@@ -546,9 +613,16 @@ mod tests {
+ 
+         let c = &db.conn;
+         let procs: i64 = c
+-            .query_row("SELECT process_count FROM system_metrics WHERE resolution_s = 60", [], |r| r.get(0))
++            .query_row(
++                "SELECT process_count FROM system_metrics WHERE resolution_s = 60",
++                [],
++                |r| r.get(0),
++            )
+             .unwrap();
+-        assert_eq!(procs, 102, "AVG(101, 102) = 101.5 rounds to 102 and stays INTEGER");
++        assert_eq!(
++            procs, 102,
++            "AVG(101, 102) = 101.5 rounds to 102 and stays INTEGER"
++        );
+         let (avail, avail_min): (i64, i64) = c
+             .query_row(
+                 "SELECT available_bytes, available_bytes_min FROM memory_metrics WHERE resolution_s = 60",
+diff --git a/crates/crashlens-storage/src/writer.rs b/crates/crashlens-storage/src/writer.rs
+index 5dc2295..af273ec 100644
+--- a/crates/crashlens-storage/src/writer.rs
++++ b/crates/crashlens-storage/src/writer.rs
+@@ -24,8 +24,8 @@
+ //! queue is drained.
+ 
+ use crate::emergency::EmergencyLog;
+-use crate::records::Record;
+ use crate::maintenance::{self, MaintenancePolicy, MaintenanceReport};
++use crate::records::Record;
+ use crate::{Database, Result, StorageError};
+ use crashlens_core::bounded::{bounded, BoundedSender, QueueStats};
+ use crashlens_core::config::StorageConfig;
+@@ -237,7 +237,14 @@ pub fn spawn_writer(
+         .name("crashlens-db-writer".to_owned())
+         .spawn(move || worker.run())
+         .map_err(StorageError::ThreadSpawn)?;
+-    Ok((WriterHandle { tx, emergency, stats }, WriterThread { join }))
++    Ok((
++        WriterHandle {
++            tx,
++            emergency,
++            stats,
++        },
++        WriterThread { join },
++    ))
+ }
+ 
+ fn preserve(emergency: &EmergencyLog, stats: &WriterStats, record: &Record) -> SubmitOutcome {
+@@ -314,7 +321,10 @@ impl Worker {
+             Ok(report) => {
+                 add(&stats.maintenance_runs, 1);
+                 add(&stats.aggregated_rows, report.aggregated_rows);
+-                add(&stats.pruned_rows, report.pruned_rows + report.budget.deleted_rows);
++                add(
++                    &stats.pruned_rows,
++                    report.pruned_rows + report.budget.deleted_rows,
++                );
+                 tracing::debug!(
+                     aggregated = report.aggregated_rows,
+                     pruned = report.pruned_rows,
+@@ -525,7 +535,11 @@ mod tests {
+             assert_eq!(h.submit(mem(i)), SubmitOutcome::Queued);
+         }
+         std::thread::sleep(Duration::from_millis(100));
+-        assert_eq!(count(&f.db_path, "memory_metrics"), 0, "routine rows must be batched");
++        assert_eq!(
++            count(&f.db_path, "memory_metrics"),
++            0,
++            "routine rows must be batched"
++        );
+         assert!(h.flush(WAIT));
+         assert_eq!(count(&f.db_path, "memory_metrics"), 3);
+         let s = h.stats();
+@@ -543,7 +557,11 @@ mod tests {
+             let db = Database::open_read_only(&f.db_path).unwrap();
+             let v: Option<i64> = db
+                 .connection()
+-                .query_row("SELECT last_heartbeat_utc_ms FROM service_sessions WHERE id = 1", [], |r| r.get(0))
++                .query_row(
++                    "SELECT last_heartbeat_utc_ms FROM service_sessions WHERE id = 1",
++                    [],
++                    |r| r.get(0),
++                )
+                 .unwrap();
+             v == Some(12_345)
+         });
+@@ -637,7 +655,10 @@ mod tests {
+         };
+         assert_eq!(h.submit(mem(1)), SubmitOutcome::Queued);
+         assert_eq!(h.submit(mem(2)), SubmitOutcome::Dropped);
+-        assert_eq!(h.submit(heartbeat(1, 7)), SubmitOutcome::SavedToEmergencyLog);
++        assert_eq!(
++            h.submit(heartbeat(1, 7)),
++            SubmitOutcome::SavedToEmergencyLog
++        );
+         assert_eq!(queue.dropped(), 2);
+         assert_eq!(h.stats().emergency_rows, 1);
+         let text = std::fs::read_to_string(f.emergency.path()).unwrap();
+@@ -657,7 +678,10 @@ mod tests {
+         let reply = h
+             .request_maintenance(policy, UtcMillis(t0 + 10 * 60_000))
+             .expect("queued");
+-        let report = reply.recv_timeout(WAIT).expect("reply").expect("maintenance ok");
++        let report = reply
++            .recv_timeout(WAIT)
++            .expect("reply")
++            .expect("maintenance ok");
+         // The pending rows were committed first, then rolled up into 2 minutes.
+         assert_eq!(report.aggregated_rows, 2);
+         let s = h.stats();
+@@ -665,7 +689,11 @@ mod tests {
+         let db = Database::open_read_only(&f.db_path).unwrap();
+         let n: i64 = db
+             .connection()
+-            .query_row("SELECT COUNT(*) FROM memory_metrics WHERE resolution_s = 60", [], |r| r.get(0))
++            .query_row(
++                "SELECT COUNT(*) FROM memory_metrics WHERE resolution_s = 60",
++                [],
++                |r| r.get(0),
++            )
+             .unwrap();
+         assert_eq!(n, 2);
+         drop(db);

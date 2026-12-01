@@ -25,6 +25,7 @@
 
 use crate::emergency::EmergencyLog;
 use crate::records::Record;
+use crate::replay;
 use crate::maintenance::{self, MaintenancePolicy, MaintenanceReport};
 use crate::{Database, Result, StorageError};
 use crashlens_core::bounded::{bounded, BoundedSender, QueueStats};
@@ -67,6 +68,9 @@ pub struct WriterStats {
     maintenance_failures: AtomicU64,
     aggregated_rows: AtomicU64,
     pruned_rows: AtomicU64,
+    replayed_rows: AtomicU64,
+    replay_lost_rows: AtomicU64,
+    replay_failures: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -90,6 +94,12 @@ pub struct WriterStatsSnapshot {
     pub aggregated_rows: u64,
     /// Rows deleted by retention and budget enforcement.
     pub pruned_rows: u64,
+    /// Emergency-log records written to the database by replay.
+    pub replayed_rows: u64,
+    /// Emergency-log lines that were unreadable or rejected during replay.
+    pub replay_lost_rows: u64,
+    /// Replay attempts that failed (files are kept and retried).
+    pub replay_failures: u64,
 }
 
 impl WriterStats {
@@ -106,6 +116,9 @@ impl WriterStats {
             maintenance_failures: get(&self.maintenance_failures),
             aggregated_rows: get(&self.aggregated_rows),
             pruned_rows: get(&self.pruned_rows),
+            replayed_rows: get(&self.replayed_rows),
+            replay_lost_rows: get(&self.replay_lost_rows),
+            replay_failures: get(&self.replay_failures),
         }
     }
 }
@@ -241,7 +254,7 @@ pub fn spawn_writer(
 }
 
 fn preserve(emergency: &EmergencyLog, stats: &WriterStats, record: &Record) -> SubmitOutcome {
-    let line = format!("{} {}", UtcMillis::now().as_i64(), record.emergency_line());
+    let line = record.to_emergency_line(UtcMillis::now());
     match emergency.append(&line) {
         Ok(()) => {
             add(&stats.emergency_rows, 1);
@@ -265,6 +278,8 @@ struct Worker {
 
 impl Worker {
     fn run(mut self) {
+        // Records preserved while the database was unavailable go first.
+        self.replay_emergency_log();
         let mut records: Vec<Record> = Vec::with_capacity(self.config.batch_max_rows);
         let mut acks: Vec<SyncSender<()>> = Vec::new();
         let mut maintenance: Vec<MaintenanceRequest> = Vec::new();
@@ -308,7 +323,23 @@ impl Worker {
         tracing::debug!("database writer stopped");
     }
 
+    fn replay_emergency_log(&mut self) {
+        let stats = &*self.stats;
+        match replay::replay(&mut self.db, &self.emergency) {
+            Ok(r) => {
+                add(&stats.replayed_rows, r.replayed_rows);
+                add(&stats.replay_lost_rows, r.rejected_rows + r.unreadable_lines);
+            }
+            Err(e) => {
+                // Files stay in place and are retried on the next pass.
+                add(&stats.replay_failures, 1);
+                tracing::warn!(error = %e, "emergency log replay failed");
+            }
+        }
+    }
+
     fn maintain(&mut self, request: MaintenanceRequest) {
+        self.replay_emergency_log();
         let stats = &*self.stats;
         let result = match maintenance::run(&mut self.db, &request.policy, request.now) {
             Ok(report) => {
@@ -579,7 +610,8 @@ mod tests {
         assert_eq!(s.rejected_rows, 1);
         assert_eq!(s.emergency_rows, 1);
         let text = std::fs::read_to_string(f.emergency.path()).unwrap();
-        assert!(text.contains("heartbeat session=999"));
+        let saved: Vec<Record> = text.lines().filter_map(Record::parse_emergency_line).collect();
+        assert_eq!(saved, [heartbeat(999, 5)]);
         drop(h);
         assert!(t.join());
     }
@@ -641,7 +673,8 @@ mod tests {
         assert_eq!(queue.dropped(), 2);
         assert_eq!(h.stats().emergency_rows, 1);
         let text = std::fs::read_to_string(f.emergency.path()).unwrap();
-        assert!(text.contains("heartbeat session=1 ts=7"));
+        let saved: Vec<Record> = text.lines().filter_map(Record::parse_emergency_line).collect();
+        assert_eq!(saved, [heartbeat(1, 7)]);
     }
 
     #[test]
@@ -668,6 +701,28 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM memory_metrics WHERE resolution_s = 60", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 2);
+        drop(db);
+        drop(h);
+        assert!(t.join());
+    }
+
+    #[test]
+    fn writer_start_replays_the_emergency_log() {
+        let f = fixture();
+        // Left behind by an earlier run whose database was unavailable.
+        f.emergency
+            .append(&heartbeat(1, 4_242).to_emergency_line(UtcMillis(1)))
+            .unwrap();
+        let (h, t) = start(&f, 100, SLOW);
+        assert!(h.flush(WAIT), "replay runs before the queue is served");
+        assert_eq!(h.stats().replayed_rows, 1);
+        let db = Database::open_read_only(&f.db_path).unwrap();
+        let hb: i64 = db
+            .connection()
+            .query_row("SELECT last_heartbeat_utc_ms FROM service_sessions WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hb, 4_242);
+        assert_eq!(f.emergency.total_bytes(), 0);
         drop(db);
         drop(h);
         assert!(t.join());

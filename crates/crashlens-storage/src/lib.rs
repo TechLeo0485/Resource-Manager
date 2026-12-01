@@ -7,15 +7,16 @@
 //!   thread ([`spawn_writer`]), which batches routine records and commits
 //!   critical ones immediately.
 //! * Critical records that cannot reach the database go to the bounded
-//!   [`EmergencyLog`].
+//!   [`EmergencyLog`]. The writer replays it ([`replay`]) when it starts
+//!   and before each maintenance pass.
 //!
 //! * Maintenance ([`maintenance`]) runs on the writer thread when requested
 //!   through [`WriterHandle::request_maintenance`]: aggregation and
 //!   retention ([`retention`]), then budget enforcement with WAL
 //!   checkpoints ([`budget`]).
 //!
-//! Still to come in Phase 2: emergency-log replay, the database tracing
-//! layer, and the killed-process recovery test.
+//! Still to come in Phase 2: the database tracing layer and the
+//! killed-process recovery test.
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +25,7 @@ pub mod emergency;
 pub mod maintenance;
 mod migrations;
 pub mod records;
+pub mod replay;
 pub mod retention;
 mod writer;
 
@@ -32,6 +34,7 @@ pub use emergency::EmergencyLog;
 pub use maintenance::{MaintenancePolicy, MaintenanceReport};
 pub use migrations::{checksum, latest_version, Migration, MigrationReport, MIGRATIONS};
 pub use records::{Durability, Record};
+pub use replay::ReplayReport;
 pub use retention::{RetentionPolicy, RetentionReport};
 pub use writer::{
     spawn_writer, MaintenanceResult, SubmitOutcome, WriterConfig, WriterHandle, WriterStats,

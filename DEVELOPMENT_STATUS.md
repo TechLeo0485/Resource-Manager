@@ -1,6 +1,6 @@
 # Development status
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-01_
 
 ## Summary
 
@@ -14,7 +14,7 @@ under "Implemented" is **unverified** until the first CI run passes.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer and checkpoints pass CI. Replay, tracing layer and killed-process test not started |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer and checkpoints pass CI. Emergency-log replay written, **awaiting CI**. Tracing layer and killed-process test not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -242,13 +242,54 @@ Test count written: 90 → 95.
 - **CI (commit `58dd03a`): green** for both jobs, as reported by the user.
   Budget enforcement, including the real file-shrink test, is verified.
 
+### 2026-12-01 (iteration 6): Phase 2 emergency-log replay
+
+- **Files:** new `crates/crashlens-storage/src/replay.rs`; rewritten
+  `records.rs` (serde, `CLE1` line format, heartbeat never moves backwards)
+  and `emergency.rs` (`take_pending`, 8 KiB lines, replay files counted in
+  `total_bytes`); modified `writer.rs` (replay at start and before
+  maintenance, counters), `lib.rs`, storage `Cargo.toml` (serde,
+  serde_json), `core/config.rs` (`emergency_log_max_kb` ≥ 64).
+- **Design:** docs/DATABASE_SCHEMA.md, "Durability classes".
+- **Acceptance criteria and the tests that cover them** (written, **not
+  run**):
+  - Preserved records reach the DB exactly once; files and markers are
+    cleaned up: `preserved_records_reach_the_database_once`.
+  - Interruption between commit and delete does not re-apply:
+    `file_applied_before_an_interruption_is_not_applied_again`.
+  - Losses are counted (unreadable, rejected):
+    `unreadable_lines_and_rejected_records_are_counted`.
+  - An old heartbeat never hides a newer one:
+    `replayed_old_heartbeat_does_not_hide_a_newer_one` and
+    `heartbeat_never_moves_backwards`.
+  - New writes during replay go to a fresh file:
+    `take_pending_hands_over_files_and_appends_start_fresh`.
+  - The writer replays on start: `writer_start_replays_the_emergency_log`.
+  - Line format round trip, cleaning, foreign or corrupt lines: 3 tests in
+    `records.rs`.
+- **Diagnostic-integrity fix found on the way:** heartbeat updates were
+  unconditional, so a late or replayed heartbeat could move "last alive"
+  backwards and distort freeze and crash timing. Fixed in SQL
+  (`MAX`/`CASE`).
+- **Resource impact (reasoning):**
+  - No new threads.
+  - With no emergency files, replay costs two `exists()` checks per writer
+    start and per maintenance pass.
+  - Replay work is bounded by the emergency log cap (default 512 KiB, plus
+    up to the same again in pending files).
+- **Limitations:**
+  - Records still rejected on replay (for example heartbeats for sessions
+    that do not exist) are dropped after being counted and logged.
+  - Old-format lines (none exist outside development) count as unreadable.
+
+Test count written: 95 → 107.
+
 ## Blockers and risks
 
 1. **Nothing has been compiled.** Expect a first round of fixes after CI
    runs (crate API details, especially CXX-Qt 0.7 and `windows` 0.58).
 2. **rustfmt** is non-blocking in CI until the code has been formatted once.
-3. **No `Cargo.lock`.** CI uploads the resolved lockfile as an artifact; it
-   should then be committed.
+3. ~~No `Cargo.lock`.~~ Resolved: committed in `697c571`.
 4. Open design questions are listed in `ARCHITECTURE.md` (read-only WAL for
    non-admin users, Fast Startup, RAID storage event providers).
 
@@ -258,11 +299,13 @@ None. See `docs/PERFORMANCE.md`.
 
 ## Next task
 
-1. **Phase 1 housekeeping, still open:** commit `Cargo.lock` from the
-   `cargo-lock` artifact. Commits `ae46ab5` and `5af3b29` are titled "Add
-   Cargo.lock…" but contain only documentation changes; the lockfile has
-   never been added. Then apply the `rustfmt-patch`
+1. **Phase 1 housekeeping:**
+   - Done: `Cargo.lock` committed in `697c571` (148 packages; cxx-qt
+     0.7.3, rusqlite 0.32.1, windows 0.58.0, toml 0.8.23, clap 4.6.10).
+   - Still open: rustfmt is non-blocking in CI. If the run's rustfmt step
+     reports differences, apply the `rustfmt-patch` artifact, then make
+     the step blocking. Then apply the `rustfmt-patch`
    artifact (if produced) and make the rustfmt CI step blocking.
-2. Remaining **Phase 2**: emergency-log replay, the `application_logs`
-   tracing layer (filtering out the writer's own target), and the
-   killed-process recovery test.
+2. Push and run CI for emergency-log replay (iteration 6).
+3. Remaining **Phase 2**: the `application_logs` tracing layer (filtering
+   out the writer's own target) and the killed-process recovery test.

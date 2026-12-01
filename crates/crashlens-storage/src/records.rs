@@ -2,13 +2,25 @@
 //!
 //! Unavailable measurements are `None` and are stored as SQL `NULL`; they
 //! are never replaced by zeros.
+//!
+//! Records can also be written to and read back from the emergency log as
+//! versioned lines: `CLE1 <written_utc_ms> <json>` (see [`Record::to_emergency_line`]).
 
 use crashlens_core::time::UtcMillis;
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 
 /// Longest application-log message stored, in bytes. Longer messages are
 /// truncated at a UTF-8 character boundary.
 pub const MAX_LOG_MESSAGE_BYTES: usize = 4096;
+
+/// Marker and version of the emergency-log line format.
+pub const EMERGENCY_FORMAT: &str = "CLE1";
+
+/// Longest log message kept in an emergency line. After control characters
+/// are replaced, JSON escaping at most doubles it, so a line stays well
+/// below `emergency::MAX_LINE_BYTES` and is never cut mid-JSON.
+const EMERGENCY_MESSAGE_BYTES: usize = 2048;
 
 /// How quickly a record must reach disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +32,8 @@ pub enum Durability {
     Critical,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LogLevel {
     Error,
     Warn,
@@ -43,7 +56,7 @@ impl LogLevel {
 }
 
 /// One raw memory sample (`memory_metrics`, resolution 0).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryRow {
     pub service_session_id: Option<i64>,
     pub ts: UtcMillis,
@@ -56,14 +69,14 @@ pub struct MemoryRow {
 }
 
 /// Service heartbeat: updates the service session's last-alive time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeartbeatRow {
     pub service_session_id: i64,
     pub ts: UtcMillis,
     pub mono_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogRow {
     pub ts: UtcMillis,
     pub level: LogLevel,
@@ -72,14 +85,15 @@ pub struct LogRow {
     pub service_session_id: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingRow {
     pub key: String,
     pub value: String,
     pub ts: UtcMillis,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
     Memory(MemoryRow),
     Heartbeat(HeartbeatRow),
@@ -130,10 +144,16 @@ impl Record {
                 ])?;
             }
             Self::Heartbeat(h) => {
+                // Never move the heartbeat backwards: a replayed or late
+                // heartbeat must not hide a later one (freeze detection
+                // relies on the last-alive time).
                 let changed = conn
                     .prepare_cached(
                         "UPDATE service_sessions
-                         SET last_heartbeat_utc_ms = ?1, last_heartbeat_mono_ms = ?2
+                         SET last_heartbeat_mono_ms = CASE
+                                 WHEN last_heartbeat_utc_ms IS NULL OR ?1 >= last_heartbeat_utc_ms THEN ?2
+                                 ELSE last_heartbeat_mono_ms END,
+                             last_heartbeat_utc_ms = MAX(COALESCE(last_heartbeat_utc_ms, ?1), ?1)
                          WHERE id = ?3",
                     )?
                     .execute(params![h.ts.as_i64(), h.mono_ms, h.service_session_id])?;
@@ -167,30 +187,42 @@ impl Record {
         Ok(())
     }
 
-    /// One-line description for the emergency log.
-    pub fn emergency_line(&self) -> String {
-        match self {
-            Self::Memory(m) => format!(
-                "memory ts={} available={:?} total={:?}",
-                m.ts.as_i64(),
-                m.available_bytes,
-                m.total_bytes
-            ),
-            Self::Heartbeat(h) => format!(
-                "heartbeat session={} ts={} mono={:?}",
-                h.service_session_id,
-                h.ts.as_i64(),
-                h.mono_ms
-            ),
-            Self::Log(l) => format!(
-                "log ts={} level={} target={} msg={}",
-                l.ts.as_i64(),
-                l.level.as_str(),
-                l.target,
-                l.message
-            ),
-            Self::Setting(s) => format!("setting ts={} key={}", s.ts.as_i64(), s.key),
+    /// Encodes the record as one emergency-log line:
+    /// `CLE1 <written_utc_ms> <json>`. Log messages are shortened and their
+    /// control characters replaced so the line stays parseable after the
+    /// emergency log's own sanitizing.
+    pub fn to_emergency_line(&self, written: UtcMillis) -> String {
+        let json = match self {
+            Self::Log(l) => {
+                let clean: String = l
+                    .message
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                let shortened = Self::Log(LogRow {
+                    message: truncate_utf8(&clean, EMERGENCY_MESSAGE_BYTES).to_owned(),
+                    ..l.clone()
+                });
+                serde_json::to_string(&shortened)
+            }
+            _ => serde_json::to_string(self),
+        };
+        // Serializing these plain structs cannot fail; if it ever did, the
+        // line is still written (and later counted as unreadable) rather
+        // than silently dropped.
+        let json = json.unwrap_or_else(|e| format!("{{\"unserializable\":\"{e}\"}}"));
+        format!("{EMERGENCY_FORMAT} {} {json}", written.as_i64())
+    }
+
+    /// Parses a line written by [`Record::to_emergency_line`]. Returns `None`
+    /// for anything else (other formats, truncated or corrupt lines).
+    pub fn parse_emergency_line(line: &str) -> Option<Self> {
+        let mut parts = line.trim_end().splitn(3, ' ');
+        if parts.next()? != EMERGENCY_FORMAT {
+            return None;
         }
+        parts.next()?.parse::<i64>().ok()?;
+        serde_json::from_str(parts.next()?).ok()
     }
 }
 
@@ -209,26 +241,31 @@ pub(crate) fn truncate_utf8(s: &str, max: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Database;
+
+    fn log(level: LogLevel, message: &str) -> Record {
+        Record::Log(LogRow {
+            ts: UtcMillis(10),
+            level,
+            target: "t".into(),
+            message: message.into(),
+            service_session_id: Some(3),
+        })
+    }
+
+    fn heartbeat(ts: i64, mono: i64) -> Record {
+        Record::Heartbeat(HeartbeatRow {
+            service_session_id: 1,
+            ts: UtcMillis(ts),
+            mono_ms: Some(mono),
+        })
+    }
 
     #[test]
     fn durability_classes() {
-        let hb = Record::Heartbeat(HeartbeatRow {
-            service_session_id: 1,
-            ts: UtcMillis(0),
-            mono_ms: None,
-        });
-        assert!(hb.is_critical());
-        let log = |level| {
-            Record::Log(LogRow {
-                ts: UtcMillis(0),
-                level,
-                target: "t".into(),
-                message: "m".into(),
-                service_session_id: None,
-            })
-        };
-        assert!(log(LogLevel::Error).is_critical());
-        assert!(!log(LogLevel::Warn).is_critical());
+        assert!(heartbeat(0, 0).is_critical());
+        assert!(log(LogLevel::Error, "m").is_critical());
+        assert!(!log(LogLevel::Warn, "m").is_critical());
     }
 
     #[test]
@@ -237,5 +274,83 @@ mod tests {
         assert_eq!(truncate_utf8("abcdef", 3), "abc");
         // "é" is two bytes; cutting inside it must back off.
         assert_eq!(truncate_utf8("aé", 2), "a");
+    }
+
+    #[test]
+    fn emergency_lines_round_trip() {
+        let records = [
+            heartbeat(5, 6),
+            log(LogLevel::Error, "disk \"C:\" failed"),
+            Record::Setting(SettingRow {
+                key: "k".into(),
+                value: "v".into(),
+                ts: UtcMillis(1),
+            }),
+            Record::Memory(MemoryRow {
+                service_session_id: None,
+                ts: UtcMillis(2),
+                mono_ms: None,
+                total_bytes: Some(1),
+                available_bytes: None,
+                load_pct: Some(12.5),
+                commit_used_bytes: None,
+                commit_limit_bytes: None,
+            }),
+        ];
+        for r in &records {
+            let line = r.to_emergency_line(UtcMillis(99));
+            assert!(line.starts_with("CLE1 99 {"), "{line}");
+            assert_eq!(Record::parse_emergency_line(&line).as_ref(), Some(r));
+        }
+    }
+
+    #[test]
+    fn emergency_line_shortens_and_cleans_log_messages() {
+        let long = format!("a\nb{}", "x".repeat(10_000));
+        let line = log(LogLevel::Error, &long).to_emergency_line(UtcMillis(1));
+        assert!(!line.contains('\n'));
+        let Some(Record::Log(parsed)) = Record::parse_emergency_line(&line) else {
+            panic!("line must parse: {line}");
+        };
+        assert!(parsed.message.starts_with("a b"));
+        assert_eq!(parsed.message.len(), EMERGENCY_MESSAGE_BYTES);
+    }
+
+    #[test]
+    fn foreign_and_corrupt_lines_are_rejected() {
+        assert!(Record::parse_emergency_line("12345 heartbeat session=1").is_none());
+        assert!(Record::parse_emergency_line("CLE1 notanumber {}").is_none());
+        assert!(Record::parse_emergency_line("CLE1 1 {\"kind\":\"heartbeat\"").is_none());
+        assert!(Record::parse_emergency_line("CLE2 1 {}").is_none());
+        assert!(Record::parse_emergency_line("").is_none());
+    }
+
+    #[test]
+    fn heartbeat_never_moves_backwards() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open_writer(&dir.path().join("h.db")).unwrap();
+        db.migrate().unwrap();
+        let c = db.connection();
+        c.execute(
+            "INSERT INTO service_sessions (id, session_uid, app_version, started_utc_ms)
+             VALUES (1, 's', 'v', 0)",
+            [],
+        )
+        .unwrap();
+        heartbeat(200, 20).apply(c).unwrap();
+        heartbeat(100, 10).apply(c).unwrap(); // late or replayed
+        let (utc, mono): (i64, i64) = c
+            .query_row(
+                "SELECT last_heartbeat_utc_ms, last_heartbeat_mono_ms FROM service_sessions WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((utc, mono), (200, 20));
+        heartbeat(300, 30).apply(c).unwrap();
+        let utc: i64 = c
+            .query_row("SELECT last_heartbeat_utc_ms FROM service_sessions WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(utc, 300);
     }
 }
