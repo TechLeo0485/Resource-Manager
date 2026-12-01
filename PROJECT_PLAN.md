@@ -28,8 +28,7 @@ are met *in CI*, with any measurements recorded in `DEVELOPMENT_STATUS.md`.
   checkpoints; bounded emergency log; `application_logs` tracing layer.
 - **Progress** (✎ = written, awaiting CI; ☐ = not started):
   ✔ migrator · ✔ schema v1 · ✔ writer thread · ✔ emergency log (append;
-  replay ☐). ✔ = passing in CI · ✎ retention/aggregation (written, awaiting
-  CI) · ☐ budget enforcement · ☐ controlled checkpoints · ☐ tracing layer ·
+  replay ☐). ✔ = passing in CI · ✔ retention/aggregation · ☐ budget enforcement · ☐ controlled checkpoints · ☐ tracing layer ·
   ☐ killed-process test.
 - **Tests:** migration fresh/idempotent/tamper/too-new; FK and CHECK
   enforcement; interrupted transaction rollback; a child process killed

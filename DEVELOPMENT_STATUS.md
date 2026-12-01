@@ -14,7 +14,7 @@ under "Implemented" is **unverified** until the first CI run passes.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread and emergency log (append only) pass CI. Aggregation and retention written, **awaiting CI**. Budget enforcer, checkpoints, replay and tracing layer not started |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer, checkpoints, replay, tracing layer and killed-process test not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -194,6 +194,9 @@ Test count written: 66 → 81 (none run).
 
 Test count written: 81 → 90.
 
+- **CI (commit `eb22ce1`): green** for both jobs, as reported by the user.
+  The aggregation and retention criteria above are now verified.
+
 ## Blockers and risks
 
 1. **Nothing has been compiled.** Expect a first round of fixes after CI
@@ -210,13 +213,11 @@ None. See `docs/PERFORMANCE.md`.
 
 ## Next task
 
-1. Push and run CI for the aggregation and retention work (iteration 4);
-   fix any failures.
-2. **Phase 1 housekeeping, still open:** commit `Cargo.lock` from the
+1. **Phase 1 housekeeping, still open:** commit `Cargo.lock` from the
    `cargo-lock` artifact. Commit `ae46ab5` is titled "Add Cargo.lock and
    apply rustfmt" but contains only documentation changes; neither the
    lockfile nor a rustfmt patch was added. Then apply the `rustfmt-patch`
    artifact (if produced) and make the rustfmt CI step blocking.
-3. Continue **Phase 2**: the budget enforcer (DB + WAL + SHM against
+2. Continue **Phase 2**: the budget enforcer (DB + WAL + SHM against
    `budget_mb`, pruning in the documented order) together with controlled
    WAL checkpoints.
