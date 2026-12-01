@@ -84,4 +84,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Missing lifetime in the service's test helper (first CI run).
 
 ### Notes
-- CI is green on Windows for all crates, including the Qt dashboard.
+- CI is green on Windows for all crates, including the Qt dashboard
+  (latest: Phase 2 part 4, emergency-log replay, 107 tests).

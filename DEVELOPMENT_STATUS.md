@@ -1,6 +1,6 @@
 # Development status
 
-_Last updated: 2026-12-01_
+_Last updated: 2026-11-30_
 
 ## Summary
 
@@ -14,7 +14,7 @@ under "Implemented" is **unverified** until the first CI run passes.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer and checkpoints pass CI. Emergency-log replay written, **awaiting CI**. Tracing layer and killed-process test not started |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints pass CI. Tracing layer and killed-process test not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -282,12 +282,12 @@ Test count written: 90 → 95.
     that do not exist) are dropped after being counted and logged.
   - Old-format lines (none exist outside development) count as unreadable.
 
-Test count written: 95 → 107.
+Test count: 95 → 107. **CI: all jobs passed** (user report, 2026-11-30).
 
 ## Blockers and risks
 
-1. **Nothing has been compiled.** Expect a first round of fixes after CI
-   runs (crate API details, especially CXX-Qt 0.7 and `windows` 0.58).
+1. ~~Nothing has been compiled.~~ Resolved: CI compiles and tests every
+   push on `windows-latest`.
 2. **rustfmt** is non-blocking in CI until the code has been formatted once.
 3. ~~No `Cargo.lock`.~~ Resolved: committed in `697c571`.
 4. Open design questions are listed in `ARCHITECTURE.md` (read-only WAL for
@@ -304,8 +304,8 @@ None. See `docs/PERFORMANCE.md`.
      0.7.3, rusqlite 0.32.1, windows 0.58.0, toml 0.8.23, clap 4.6.10).
    - Still open: rustfmt is non-blocking in CI. If the run's rustfmt step
      reports differences, apply the `rustfmt-patch` artifact, then make
-     the step blocking. Then apply the `rustfmt-patch`
-   artifact (if produced) and make the rustfmt CI step blocking.
-2. Push and run CI for emergency-log replay (iteration 6).
-3. Remaining **Phase 2**: the `application_logs` tracing layer (filtering
-   out the writer's own target) and the killed-process recovery test.
+     the step blocking.
+2. Remaining **Phase 2**, in order:
+   - the `application_logs` tracing layer (filtering out the writer's own
+     target to avoid recursion);
+   - the killed-process recovery test.
