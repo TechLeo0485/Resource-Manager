@@ -9,24 +9,30 @@
 //! * Critical records that cannot reach the database go to the bounded
 //!   [`EmergencyLog`].
 //!
-//! * Aggregation and retention ([`retention`]) run on the writer thread
-//!   when requested through [`WriterHandle::request_maintenance`].
+//! * Maintenance ([`maintenance`]) runs on the writer thread when requested
+//!   through [`WriterHandle::request_maintenance`]: aggregation and
+//!   retention ([`retention`]), then budget enforcement with WAL
+//!   checkpoints ([`budget`]).
 //!
-//! Still to come in Phase 2: controlled checkpoints, the budget enforcer
-//! and emergency-log replay.
+//! Still to come in Phase 2: emergency-log replay, the database tracing
+//! layer, and the killed-process recovery test.
 
 #![forbid(unsafe_code)]
 
+pub mod budget;
 pub mod emergency;
+pub mod maintenance;
 mod migrations;
 pub mod records;
 pub mod retention;
 mod writer;
 
+pub use budget::{BudgetPolicy, BudgetReport};
 pub use emergency::EmergencyLog;
+pub use maintenance::{MaintenancePolicy, MaintenanceReport};
 pub use migrations::{checksum, latest_version, Migration, MigrationReport, MIGRATIONS};
 pub use records::{Durability, Record};
-pub use retention::{MaintenanceReport, RetentionPolicy};
+pub use retention::{RetentionPolicy, RetentionReport};
 pub use writer::{
     spawn_writer, MaintenanceResult, SubmitOutcome, WriterConfig, WriterHandle, WriterStats,
     WriterStatsSnapshot, WriterThread,
@@ -206,6 +212,10 @@ impl Database {
 
 fn configure_writer(conn: &Connection) -> Result<()> {
     conn.busy_timeout(WRITER_BUSY_TIMEOUT)?;
+    // 2 = INCREMENTAL: lets the budget enforcer return freed pages to the
+    // file system. Must come first: it only takes effect before the first
+    // table is created (existing databases keep their mode).
+    conn.pragma_update(None, "auto_vacuum", 2_i64)?;
     let mode: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
     if !mode.eq_ignore_ascii_case("wal") {
         return Err(StorageError::PragmaRejected {
@@ -308,6 +318,8 @@ mod tests {
         assert_eq!(sync, 2, "synchronous must be FULL (2)");
         let fk: i64 = db.connection().query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
         assert_eq!(fk, 1);
+        let vacuum: i64 = db.connection().query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+        assert_eq!(vacuum, 2, "new databases must use incremental auto-vacuum");
         Ok(())
     }
 

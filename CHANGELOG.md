@@ -41,6 +41,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `WriterHandle::request_maintenance`: runs aggregation and retention on
   the writer thread; maintenance counters added to writer statistics.
 
+### Added (Phase 2, part 3)
+- Storage budget enforcer (`budget::enforce`): live-page accounting
+  including WAL/SHM, ordered oldest-first pruning that never deletes
+  evidence, `over_budget` reporting, and space reclaim through incremental
+  vacuum and TRUNCATE checkpoints.
+- `maintenance::run` / `MaintenancePolicy`: one pass of retention followed
+  by budget enforcement.
+
+### Changed (Phase 2, part 3)
+- New databases are created with `auto_vacuum = INCREMENTAL`.
+- `WriterHandle::request_maintenance` takes a `MaintenancePolicy`.
+  `retention::run` returns `RetentionReport`; `MaintenanceReport` now also
+  contains the budget report.
+- Retention deletes oldest rows first (shared delete helper).
+
 ### Changed
 - `BoundedSender::try_push` now returns `Result<(), PushError<T>>` and hands
   the rejected item back (replaces `PushOutcome`).

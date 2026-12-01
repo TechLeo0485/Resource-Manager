@@ -113,11 +113,30 @@ service scheduler will (Phases 5 and 8).
   averages; `sensor_readings` has no `value_max` column, so sensor spikes
   are only kept at raw resolution and inside protected windows.
 
-## Storage budget (Phase 2, not implemented yet)
+## Storage budget and checkpoints (implemented: `crates/crashlens-storage/src/budget.rs`)
 
-The budget (default 100 MB) covers `crashlens.db`, `-wal` and `-shm`.
-`journal_size_limit` and controlled `wal_checkpoint(TRUNCATE)` calls (every
-`checkpoint_interval_secs`, and when the WAL passes 8 MiB) keep the WAL small.
+The budget (default 100 MB = `storage.budget_mb` MiB) covers
+`crashlens.db`, `-wal` and `-shm`. It is enforced in the same maintenance
+pass as retention, after aggregation:
+
+1. **Checkpoint:** `wal_checkpoint(TRUNCATE)` resets the WAL.
+   Between passes, SQLite's automatic PASSIVE checkpoint (every 1000 pages)
+   and `journal_size_limit` (16 MiB) bound the WAL.
+2. **Measure usage** as live pages (`page_count − freelist_count`) × page
+   size, plus the SHM and WAL files. If a reader blocked the checkpoint, the WAL is left out of the
+   decision (deleting rows cannot shrink it) and `checkpoint_busy` is
+   reported.
+3. **Prune** only when usage is over the budget, in the order below, oldest
+   first, 2 000 rows per table per round, round-robin across a step's tables.
+   It stops once usage is ≤ 90 % of the budget.
+4. **Reclaim:** new databases use `auto_vacuum = INCREMENTAL`;
+   `incremental_vacuum` plus a TRUNCATE checkpoint return freed pages to the
+   file system. Full `VACUUM` is never run automatically.
+5. If the budget still cannot be met, `over_budget` is reported and a
+   warning logged; evidence is **not** deleted to make room.
+
+Known limit: between passes the WAL can temporarily add up to its
+checkpoint size on top of the pruned database.
 
 **Tiers (default)**
 
@@ -133,12 +152,22 @@ The budget (default 100 MB) covers `crashlens.db`, `-wal` and `-shm`.
 10 minutes after the occurrence bounds are excluded from pruning while
 `retention_protected = 1`.
 
-**Pruning order under budget pressure** (oldest first, outside protected
-windows): raw metrics → process metrics → 1-minute aggregates →
-informational application logs → 15-minute aggregates → Windows events not in
-the watch catalog → watched events older than 1 year. Incidents and analysis
-results are never pruned automatically. `VACUUM` is not run routinely
-(costly); `incremental_vacuum` is evaluated in Phase 2.
+**Pruning order under budget pressure:** oldest first. Steps marked † skip
+protected incident windows.
+
+1. Raw metrics †, only rows already rolled up into 1-minute rows.
+2. Process metrics †.
+3. 1-minute aggregates †, only rows already rolled up into 15-minute rows.
+4. `info`/`debug`/`trace` application logs.
+5. 15-minute aggregates †.
+6. `resource_usage` (CrashLens self-monitoring).
+7. Windows events not in the watch catalog (`category IS NULL`) †.
+8. Watched events older than 1 year †.
+
+**Never pruned by the budget:** crash incidents, analysis results and
+evidence, dump metadata, anomalies, hardware and driver inventory, driver
+changes, boot and service sessions, bookmarks, settings and
+`warn`/`error` logs. A unit test enforces this list.
 
 **Rough size estimate (unmeasured):** at default intervals with 2 disks and
 top-10 processes, about 100k raw rows per day, about 6–8 MB per day

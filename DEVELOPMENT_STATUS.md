@@ -14,7 +14,7 @@ under "Implemented" is **unverified** until the first CI run passes.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer, checkpoints, replay, tracing layer and killed-process test not started |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append only), aggregation and retention pass CI. Budget enforcer and checkpoints written, **awaiting CI**. Replay, tracing layer and killed-process test not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -197,6 +197,48 @@ Test count written: 81 → 90.
 - **CI (commit `eb22ce1`): green** for both jobs, as reported by the user.
   The aggregation and retention criteria above are now verified.
 
+### 2026-11-30 (iteration 5): Phase 2 storage budget and checkpoints
+
+- **Files:** new `crates/crashlens-storage/src/{budget,maintenance}.rs`;
+  modified `retention.rs` (`RetentionReport`, shared oldest-first
+  `delete_oldest_chunk`), `writer.rs` (maintenance uses
+  `MaintenancePolicy`) and `lib.rs` (`auto_vacuum = INCREMENTAL`, exports).
+- **Design:** docs/DATABASE_SCHEMA.md, "Storage budget and checkpoints";
+  ARCHITECTURE.md D14.
+- **Acceptance criteria and the tests that cover them** (written, **not
+  run**):
+  - An over-budget database is pruned below the budget; file sizes really
+    shrink; the protected window (601 rows) and the incident survive:
+    `over_budget_database_is_pruned_below_budget_keeping_evidence`.
+  - An unmeetable budget is reported, and rows not yet rolled up are kept:
+    `unmeetable_budget_is_reported_and_unaggregated_rows_are_kept`.
+  - Under budget means no deletion: `under_budget_database_is_untouched`.
+  - Evidence tables are never in a pruning step:
+    `steps_never_touch_evidence_tables`.
+  - Budget comes from config: `policy_comes_from_config`.
+  - New databases use incremental auto-vacuum: assertion added to
+    `writer_uses_wal_full_sync_and_foreign_keys`.
+  - The existing retention and writer tests cover the refactored delete
+    helper and the new maintenance API.
+- **Resource impact (reasoning, not measured):**
+  - No new threads.
+  - Under budget, a pass costs one TRUNCATE checkpoint and three PRAGMA
+    reads.
+  - Over budget, each round deletes ≤ 2 000 rows per table and then
+    vacuums and checkpoints. That is heavier I/O, but only while over
+    budget.
+- **Limitations and risks:**
+  - The test fixture sizes (768 KiB budget, 20 000 rows) are estimates; if
+    CI shows the fixture is not over budget at the start, the first
+    assertion says so.
+  - Databases created before this change keep `auto_vacuum = NONE`; their
+    pages are reused but the file does not shrink. Only development and CI
+    databases exist so far.
+  - The WAL can exceed the remaining headroom between passes.
+  - Nothing schedules maintenance yet.
+
+Test count written: 90 → 95.
+
 ## Blockers and risks
 
 1. **Nothing has been compiled.** Expect a first round of fixes after CI
@@ -218,6 +260,7 @@ None. See `docs/PERFORMANCE.md`.
    apply rustfmt" but contains only documentation changes; neither the
    lockfile nor a rustfmt patch was added. Then apply the `rustfmt-patch`
    artifact (if produced) and make the rustfmt CI step blocking.
-2. Continue **Phase 2**: the budget enforcer (DB + WAL + SHM against
-   `budget_mb`, pruning in the documented order) together with controlled
-   WAL checkpoints.
+2. Push and run CI for the budget enforcer (iteration 5); fix any failures.
+3. Remaining **Phase 2**: emergency-log replay, the `application_logs`
+   tracing layer (filtering out the writer's own target), and the
+   killed-process recovery test.

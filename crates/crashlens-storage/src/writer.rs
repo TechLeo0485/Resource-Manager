@@ -25,7 +25,7 @@
 
 use crate::emergency::EmergencyLog;
 use crate::records::Record;
-use crate::retention::{self, MaintenanceReport, RetentionPolicy};
+use crate::maintenance::{self, MaintenancePolicy, MaintenanceReport};
 use crate::{Database, Result, StorageError};
 use crashlens_core::bounded::{bounded, BoundedSender, QueueStats};
 use crashlens_core::config::StorageConfig;
@@ -88,7 +88,7 @@ pub struct WriterStatsSnapshot {
     pub maintenance_failures: u64,
     /// Aggregate rows created by maintenance.
     pub aggregated_rows: u64,
-    /// Rows deleted by retention.
+    /// Rows deleted by retention and budget enforcement.
     pub pruned_rows: u64,
 }
 
@@ -118,7 +118,7 @@ fn add(counter: &AtomicU64, n: u64) {
 pub type MaintenanceResult = std::result::Result<MaintenanceReport, String>;
 
 struct MaintenanceRequest {
-    policy: RetentionPolicy,
+    policy: MaintenancePolicy,
     now: UtcMillis,
     reply: SyncSender<MaintenanceResult>,
 }
@@ -174,14 +174,15 @@ impl WriterHandle {
         ack_rx.recv_timeout(timeout).is_ok()
     }
 
-    /// Queues an aggregation and retention pass, run on the writer thread
-    /// after the pending batch is committed. `now` is the reference time for
+    /// Queues a maintenance pass (aggregation, retention, budget and WAL
+    /// checkpoint), run on the writer thread after the pending batch is
+    /// committed. `now` is the reference time for
     /// retention cutoffs (normally `UtcMillis::now()`). Returns a receiver
     /// for the result, or `None` if the queue is full or closed; the caller
     /// may ignore the receiver.
     pub fn request_maintenance(
         &self,
-        policy: RetentionPolicy,
+        policy: MaintenancePolicy,
         now: UtcMillis,
     ) -> Option<mpsc::Receiver<MaintenanceResult>> {
         let (reply, result) = mpsc::sync_channel(1);
@@ -309,14 +310,17 @@ impl Worker {
 
     fn maintain(&mut self, request: MaintenanceRequest) {
         let stats = &*self.stats;
-        let result = match retention::run(&mut self.db.conn, &request.policy, request.now) {
+        let result = match maintenance::run(&mut self.db, &request.policy, request.now) {
             Ok(report) => {
                 add(&stats.maintenance_runs, 1);
                 add(&stats.aggregated_rows, report.aggregated_rows);
-                add(&stats.pruned_rows, report.pruned_rows);
+                add(&stats.pruned_rows, report.pruned_rows + report.budget.deleted_rows);
                 tracing::debug!(
                     aggregated = report.aggregated_rows,
                     pruned = report.pruned_rows,
+                    budget_deleted = report.budget.deleted_rows,
+                    size = report.budget.size_after_bytes,
+                    over_budget = report.budget.over_budget,
                     "maintenance finished"
                 );
                 Ok(report)
@@ -649,7 +653,7 @@ mod tests {
         for i in 0..24 {
             h.submit(mem(t0 + i * 5_000));
         }
-        let policy = RetentionPolicy::from_config(&crashlens_core::config::Config::default());
+        let policy = MaintenancePolicy::from_config(&crashlens_core::config::Config::default());
         let reply = h
             .request_maintenance(policy, UtcMillis(t0 + 10 * 60_000))
             .expect("queued");

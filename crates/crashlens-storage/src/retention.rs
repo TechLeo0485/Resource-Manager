@@ -70,9 +70,52 @@ impl RetentionPolicy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct MaintenanceReport {
+pub struct RetentionReport {
     pub aggregated_rows: u64,
     pub pruned_rows: u64,
+}
+
+/// One chunked, oldest-first delete. `table`, `ts_col` and `filter` are
+/// compile-time constants (the filter refers to the row as `m`).
+pub(crate) struct DeleteSpec<'a> {
+    pub table: &'a str,
+    pub ts_col: &'a str,
+    pub filter: &'a str,
+    /// Only rows with `ts_col < before` are deleted.
+    pub before: i64,
+    /// `Some((before_ms, after_ms))` skips rows inside protected incident
+    /// windows.
+    pub protect: Option<(i64, i64)>,
+    pub limit: i64,
+}
+
+/// Deletes up to `spec.limit` of the oldest matching rows in one
+/// (autocommit) statement. Returns the number deleted.
+pub(crate) fn delete_oldest_chunk(conn: &Connection, spec: &DeleteSpec<'_>) -> Result<usize> {
+    let DeleteSpec {
+        table,
+        ts_col,
+        filter,
+        ..
+    } = *spec;
+    let sql = format!(
+        "DELETE FROM {table} WHERE id IN (
+             SELECT m.id FROM {table} m
+             WHERE ({filter}) AND m.{ts_col} < ?1
+               AND (?4 = 0 OR NOT EXISTS (
+                   SELECT 1 FROM crash_incidents ci
+                   WHERE ci.retention_protected = 1
+                     AND m.{ts_col} >= COALESCE(ci.occurred_earliest_utc_ms, ci.occurred_utc_ms, ci.detected_utc_ms) - ?2
+                     AND m.{ts_col} <= COALESCE(ci.occurred_latest_utc_ms, ci.occurred_utc_ms, ci.detected_utc_ms) + ?3))
+             ORDER BY m.{ts_col}
+             LIMIT ?5)"
+    );
+    let (pre, post) = spec.protect.unwrap_or((0, 0));
+    let protect_flag = i64::from(spec.protect.is_some());
+    Ok(conn.execute(
+        &sql,
+        params![spec.before, pre, post, protect_flag, spec.limit.max(1)],
+    )?)
 }
 
 /// How a metric table is aggregated.
@@ -169,9 +212,9 @@ const AGGREGATED: &[AggSpec] = &[
 const RAW_ONLY: &[&str] = &["process_metrics"];
 
 /// Runs one maintenance pass: aggregation, then pruning.
-pub fn run(conn: &mut Connection, policy: &RetentionPolicy, now: UtcMillis) -> Result<MaintenanceReport> {
+pub fn run(conn: &mut Connection, policy: &RetentionPolicy, now: UtcMillis) -> Result<RetentionReport> {
     let now = now.as_i64();
-    let mut report = MaintenanceReport::default();
+    let mut report = RetentionReport::default();
 
     for spec in AGGREGATED {
         report.aggregated_rows += aggregate(conn, spec, 0, MINUTE_S, now, None)?;
@@ -209,8 +252,13 @@ fn watermark_key(table: &str, resolution_s: i64) -> String {
     format!("retention.watermark.{table}.{resolution_s}")
 }
 
+/// True if the table is rolled up into 1- and 15-minute tiers.
+pub(crate) fn is_aggregated(table: &str) -> bool {
+    AGGREGATED.iter().any(|s| s.table == table)
+}
+
 /// End (exclusive, UTC ms) of the last aggregated bucket for this tier.
-fn get_watermark(conn: &Connection, table: &str, resolution_s: i64) -> Result<Option<i64>> {
+pub(crate) fn get_watermark(conn: &Connection, table: &str, resolution_s: i64) -> Result<Option<i64>> {
     let key = watermark_key(table, resolution_s);
     let value: Option<String> = conn
         .query_row(
@@ -305,27 +353,20 @@ fn prune(
     before: i64,
     policy: &RetentionPolicy,
 ) -> Result<u64> {
-    let chunk = policy.delete_chunk_rows.max(1);
-    let sql = format!(
-        "DELETE FROM {table} WHERE id IN (
-             SELECT m.id FROM {table} m
-             WHERE m.resolution_s = ?1 AND m.ts_utc_ms < ?2
-               AND NOT EXISTS (
-                   SELECT 1 FROM crash_incidents ci
-                   WHERE ci.retention_protected = 1
-                     AND m.ts_utc_ms >= COALESCE(ci.occurred_earliest_utc_ms, ci.occurred_utc_ms, ci.detected_utc_ms) - ?3
-                     AND m.ts_utc_ms <= COALESCE(ci.occurred_latest_utc_ms, ci.occurred_utc_ms, ci.detected_utc_ms) + ?4)
-             LIMIT ?5)"
-    );
+    let filter = format!("m.resolution_s = {resolution_s}");
+    let spec = DeleteSpec {
+        table,
+        ts_col: "ts_utc_ms",
+        filter: &filter,
+        before,
+        protect: Some((policy.protect_before_ms, policy.protect_after_ms)),
+        limit: policy.delete_chunk_rows.max(1),
+    };
     let mut total = 0_u64;
     loop {
-        // Each chunk is its own (autocommit) transaction.
-        let deleted = conn.execute(
-            &sql,
-            params![resolution_s, before, policy.protect_before_ms, policy.protect_after_ms, chunk],
-        )?;
+        let deleted = delete_oldest_chunk(conn, &spec)?;
         total += deleted as u64;
-        if (deleted as i64) < chunk {
+        if (deleted as i64) < spec.limit {
             break;
         }
     }
