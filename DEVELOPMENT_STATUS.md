@@ -6,8 +6,7 @@ _Last updated: 2026-12-01_
 
 The development machine has no Rust toolchain; GitHub Actions compiles and
 tests every push. Phases 0 and 1 are done. Phase 2 (storage) is mostly
-verified in CI; the newest item (the `application_logs` tracing layer) is
-written but **unverified** until its CI run passes.
+verified in CI; only the measurements remain.
 
 ## Phase status
 
@@ -15,7 +14,7 @@ written but **unverified** until its CI run passes.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints pass CI. Tracing layer and killed-process test written, **awaiting CI**. Measurements not started |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints, tracing layer and killed-process test pass CI. Storage benchmark written, **awaiting CI** results |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -325,7 +324,7 @@ Test count: 95 → 107. **CI: all jobs passed** (user report, 2026-11-30).
   - The re-entrancy guard has no direct test (nothing in the submit path
     logs outside excluded targets).
 
-Test count written: 107 → 117.
+Test count: 107 → 117. **CI: passed** (user report, 2026-12-01, together with iteration 8).
 
 ### 2026-12-01 (iteration 8): Phase 2 killed-process recovery test
 
@@ -352,7 +351,26 @@ Test count written: 107 → 117.
   - The test runs about 4 child processes; expected duration a few
     seconds (unmeasured).
 
-Test count written: 117 → 118 (plus the ignored child entry).
+Test count: 117 → 118 (plus the ignored child entry). **CI: passed** (user report, 2026-12-01).
+
+### 2026-12-01 (iteration 9): Phase 2 storage measurements (benchmark)
+
+- **Files:** new `crates/crashlens-storage/examples/storage_bench.rs`;
+  `.github/workflows/ci.yml` (step "Storage benchmark (release)" writes the
+  results to the run summary and the `storage-bench` artifact);
+  `docs/PERFORMANCE.md` (method, load model, caveats).
+- **Measures:** peak writer rows/s and commits/s; heartbeat commit
+  latency; rows/s and commits/s at default rates over 60 s real time;
+  database growth from a synthetic 24 h load and after aggregation and
+  expiry, with a derived steady-state size.
+- **Status:** written, **not run**. No numbers exist yet; they are
+  recorded here and in `docs/PERFORMANCE.md` only after a CI run produces
+  them.
+- **Limitations:** CI runners are shared VMs, so speeds are indicative.
+  Windows events and logs are not in the load model. Process CPU time of
+  the writer is not measured (Phase 8 self-measurement).
+- **CI cost:** about 60–90 s extra on the core job (mostly the real-time
+  run).
 
 ## Blockers and risks
 
@@ -375,9 +393,8 @@ None. See `docs/PERFORMANCE.md`.
    - Still open: rustfmt is non-blocking in CI. If the run's rustfmt step
      reports differences, apply the `rustfmt-patch` artifact, then make
      the step blocking.
-2. Push and run CI for the tracing layer and the killed-process test
-   (iterations 7 and 8).
-3. Last **Phase 2** item: the measurements in `PROJECT_PLAN.md` (rows/s
-   and fsyncs/s at default rates, DB growth per day from a synthetic 24 h
-   load), taken from a release build in CI and recorded in
-   `docs/PERFORMANCE.md`.
+2. Push, then copy the "Storage measurements (Phase 2)" section from the
+   CI run's summary page (or the `storage-bench` artifact) into the
+   conversation, so the numbers can be recorded in `docs/PERFORMANCE.md`
+   and Phase 2 can be closed.
+3. Then **Phase 3**: Windows Event Log collection.

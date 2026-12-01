@@ -68,6 +68,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   must pass `quick_check` and foreign key checks, contain no partial
   batch, lose no committed batch and remain writable.
 
+- Storage benchmark (`crashlens-storage` example `storage_bench`), run on
+  the release build in CI; results go to the run summary and the
+  `storage-bench` artifact.
+
 ### Changed (Phase 2, part 5)
 - `LogRow` has a `fields_json` field; it is stored in
   `application_logs.fields_json` and kept (or replaced by an "omitted"
@@ -104,4 +108,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Notes
 - CI is green on Windows for all crates, including the Qt dashboard
-  (latest: Phase 2 part 4, emergency-log replay, 107 tests).
+  (latest: Phase 2 part 5, tracing layer and killed-process test, 118 tests).

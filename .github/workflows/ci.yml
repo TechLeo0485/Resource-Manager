@@ -72,6 +72,21 @@ jobs:
             target/release/crashlens.exe
             target/release/crashlens-service.exe
 
+      # Storage measurements (docs/PERFORMANCE.md). Results go to the run
+      # summary page and the storage-bench artifact.
+      - name: Storage benchmark (release)
+        shell: pwsh
+        run: |
+          cargo run --release -p crashlens-storage --example storage_bench | Tee-Object -FilePath storage-bench.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content storage-bench.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Upload storage benchmark
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-bench
+          path: storage-bench.md
+
       # There is no local Rust toolchain, so the resolved lockfile comes from CI.
       - name: Upload Cargo.lock
         uses: actions/upload-artifact@v4

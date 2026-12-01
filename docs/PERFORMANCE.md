@@ -31,6 +31,44 @@ Optional providers (NVML, SMART, ACPI) report their overhead separately.
   throughput (rows/s) and fsyncs/s at default rates; analysis time per
   incident.
 
+## Storage benchmark (Phase 2)
+
+`crates/crashlens-storage/examples/storage_bench.rs` runs on the release
+build in every CI run (step "Storage benchmark (release)"). Its Markdown
+output appears on the run's summary page and in the `storage-bench`
+artifact. Local command, where a toolchain exists:
+
+```text
+cargo run --release -p crashlens-storage --example storage_bench [-- --realtime-secs 60]
+```
+
+It measures:
+
+1. **Peak writer throughput:** 100 000 memory rows through the writer with
+   the default configuration (the producer retries on a full queue).
+2. **Critical commit round trip:** 200 heartbeats, each submitted and
+   flushed; median, p95 and maximum.
+3. **Default rates in real time (60 s):** the load model below through the
+   writer; rows/s and commits/s. Each commit is one WAL fsync
+   (`synchronous=FULL`); checkpoints add a few more.
+4. **Synthetic 24 h load:** one day of raw rows at default rates inserted
+   directly, then maintenance at day end + 10 min, +3 days (raw expired)
+   and +16 days (1-minute rows expired). Sizes are live pages
+   (`page_count − freelist_count`) above an empty database, as the budget
+   counts them. A steady-state size for default retention is derived from
+   these.
+
+**Load model:** 1 GPU, 2 disks, top-10 processes, 1 ACPI thermal zone.
+Every 5 s a `system`, `cpu` and `memory` row; every 10 s a `gpu` and a
+`sensor` row; every 15 s two `disk` rows; every 30 s ten `process` rows and
+a heartbeat. 1.27 rows/s, 109 440 rows/day. Windows events and logs are
+not included (machine-dependent).
+
+**Caveats:** CI runners are shared virtual machines, so absolute speeds
+vary between runs and differ from a desktop. The real-time run uses memory
+rows for every table; the commit pattern depends on timing and row count,
+not the table.
+
 ## Design choices for low overhead
 
 - No async runtime. A few threads sleeping on kernel objects (waitable

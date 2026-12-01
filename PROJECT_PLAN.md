@@ -30,7 +30,7 @@ are met *in CI*, with any measurements recorded in `DEVELOPMENT_STATUS.md`.
   started):
   ✔ migrator · ✔ schema v1 · ✔ writer thread · ✔ emergency log (append
   and replay) · ✔ retention/aggregation · ✔ budget enforcement ·
-  ✔ controlled checkpoints · ✎ tracing layer · ✎ killed-process test · ☐ measurements.
+  ✔ controlled checkpoints · ✔ tracing layer · ✔ killed-process test · ✎ measurements (benchmark written; results pending).
 - **Tests:** migration fresh/idempotent/tamper/too-new; FK and CHECK
   enforcement; interrupted transaction rollback; a child process killed
   mid-batch leaves a consistent DB; retention keeps incident windows;
