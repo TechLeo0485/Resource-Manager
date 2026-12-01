@@ -16,9 +16,9 @@
 //! bad record cannot discard the others. Rejected or unwritable critical
 //! records go to the emergency log; routine ones are counted as failed.
 //!
-//! The writer logs its own errors through `tracing` only. A future tracing
-//! layer that stores logs in the database must ignore this module's target
-//! (`crashlens_storage::writer`) to avoid feedback loops.
+//! The writer logs its own errors through `tracing` only. The database log
+//! layer ([`crate::log_layer`]) ignores every `crashlens_storage` target,
+//! including this module's, to avoid feedback loops.
 //!
 //! The thread exits after every [`WriterHandle`] has been dropped and the
 //! queue is drained.
@@ -625,6 +625,7 @@ mod tests {
             level: LogLevel::Error,
             target: "test".into(),
             message: "disk unavailable".into(),
+            fields_json: None,
             service_session_id: Some(1),
         }));
         assert!(wait_until(|| count(&f.db_path, "application_logs") == 1));

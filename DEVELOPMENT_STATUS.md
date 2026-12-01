@@ -1,20 +1,21 @@
 # Development status
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-01_
 
 ## Summary
 
-The foundation code is written but **not yet compiled**: the development
-machine has no Rust toolchain, and CI has not run yet. Everything listed
-under "Implemented" is **unverified** until the first CI run passes.
+The development machine has no Rust toolchain; GitHub Actions compiles and
+tests every push. Phases 0 and 1 are done. Phase 2 (storage) is mostly
+verified in CI; the newest item (the `application_logs` tracing layer) is
+written but **unverified** until its CI run passes.
 
 ## Phase status
 
 | Phase | Status |
 |---|---|
 | 0 Environment verification | **Done** |
-| 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: commit `Cargo.lock`, apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints pass CI. Tracing layer and killed-process test not started |
+| 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: apply rustfmt patch, make rustfmt blocking |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints pass CI. Tracing layer and killed-process test written, **awaiting CI**. Measurements not started |
 | 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -284,6 +285,75 @@ Test count written: 90 → 95.
 
 Test count: 95 → 107. **CI: all jobs passed** (user report, 2026-11-30).
 
+### 2026-12-01 (iteration 7): Phase 2 `application_logs` tracing layer
+
+- **Files:** new `crates/crashlens-storage/src/log_layer.rs`; modified
+  `records.rs` (`LogRow::fields_json`, stored and bounded in emergency
+  lines), `lib.rs`, `writer.rs` (docs), `replay.rs` (test helper),
+  storage `Cargo.toml` (`tracing-subscriber`, already a workspace
+  dependency) and `Cargo.lock` (storage entry; it was also missing the
+  `serde`/`serde_json` entries from iteration 6).
+- **Design:** docs/DATABASE_SCHEMA.md, "Application logs".
+- **Acceptance criteria and the tests that cover them** (written, **not
+  run**):
+  - Warnings and errors are stored with level, target, message and
+    fields; lower levels are not:
+    `warnings_and_errors_are_stored_with_their_fields`.
+  - No feedback loop: `crashlens_storage` targets are never stored, while
+    look-alike targets are: `storage_targets_are_never_stored`,
+    `exclusion_matches_whole_path_segments`.
+  - The minimum level is configurable: `minimum_level_is_respected`.
+  - Rows carry the current service session:
+    `rows_carry_the_current_service_session`.
+  - Field data is bounded (512 B per value, 2 KiB per event, omitted
+    fields counted): `large_field_sets_are_bounded`.
+  - Emergency lines stay parseable with fields, and lines written before
+    `fields_json` existed still parse: 2 tests in `records.rs`;
+    `fields_json` is stored: `log_fields_are_stored`.
+- **Behavior:** submitting never blocks. `error` events are critical
+  (emergency log when the queue is full); others are dropped and counted
+  (`LogLayerStats`). A thread-local guard ignores events raised while the
+  layer is already handling one.
+- **Resource impact (reasoning):** one queue push per stored event; at the
+  default `warn` level that should be rare. No new threads.
+- **Limitations:**
+  - The service does not install the layer yet; it has no writer to hand
+    it. That happens when the service starts its writer (Phase 4/8).
+  - Span context is not recorded, only the event's own fields.
+  - The minimum level is a constructor argument (default `warn`); there
+    is no config key for it yet.
+  - The re-entrancy guard has no direct test (nothing in the submit path
+    logs outside excluded targets).
+
+Test count written: 107 → 117.
+
+### 2026-12-01 (iteration 8): Phase 2 killed-process recovery test
+
+- **Files:** new `crates/crashlens-storage/tests/killed_process.rs`;
+  `lib.rs` (docs).
+- **How it works:** the test re-runs its own test binary as a child
+  process (the ignored `child_writer_entry` test, which does nothing
+  without the `CRASHLENS_KILL_TEST_DB` variable). The child writes groups
+  through the real writer thread; each group is exactly one transaction
+  (999 memory rows tagged with the group number plus the setting
+  `kill_test.groups`). The parent waits until 2 new groups are committed,
+  waits 0–21 ms more, and kills the child (`TerminateProcess`). 4 rounds
+  on the same database.
+- **Checks after each kill** (written, **not run**): `quick_check` = ok;
+  no foreign key violations; schema version unchanged; no partially
+  committed group; row count and the `kill_test.groups` setting agree; no
+  committed group lost. Afterwards the writer can write to the database
+  again.
+- **Limitations:**
+  - Killing a process keeps the OS file cache, so this is not a power-loss
+    test (that relies on `synchronous=FULL`).
+  - Whether a kill lands mid-transaction is timing-dependent; the test
+    checks consistency either way.
+  - The test runs about 4 child processes; expected duration a few
+    seconds (unmeasured).
+
+Test count written: 117 → 118 (plus the ignored child entry).
+
 ## Blockers and risks
 
 1. ~~Nothing has been compiled.~~ Resolved: CI compiles and tests every
@@ -305,7 +375,9 @@ None. See `docs/PERFORMANCE.md`.
    - Still open: rustfmt is non-blocking in CI. If the run's rustfmt step
      reports differences, apply the `rustfmt-patch` artifact, then make
      the step blocking.
-2. Remaining **Phase 2**, in order:
-   - the `application_logs` tracing layer (filtering out the writer's own
-     target to avoid recursion);
-   - the killed-process recovery test.
+2. Push and run CI for the tracing layer and the killed-process test
+   (iterations 7 and 8).
+3. Last **Phase 2** item: the measurements in `PROJECT_PLAN.md` (rows/s
+   and fsyncs/s at default rates, DB growth per day from a synthetic 24 h
+   load), taken from a release build in CI and recorded in
+   `docs/PERFORMANCE.md`.

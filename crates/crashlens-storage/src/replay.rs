@@ -158,6 +158,7 @@ mod tests {
             level: LogLevel::Error,
             target: "test".into(),
             message: msg.into(),
+            fields_json: None,
             service_session_id: Some(1),
         })
     }

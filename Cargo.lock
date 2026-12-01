@@ -258,9 +258,12 @@ version = "0.1.0"
 dependencies = [
  "crashlens-core",
  "rusqlite",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

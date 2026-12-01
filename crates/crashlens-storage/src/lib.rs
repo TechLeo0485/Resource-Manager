@@ -15,13 +15,17 @@
 //!   retention ([`retention`]), then budget enforcement with WAL
 //!   checkpoints ([`budget`]).
 //!
-//! Still to come in Phase 2: the database tracing layer and the
-//! killed-process recovery test.
+//! * [`DatabaseLogLayer`] is a `tracing` layer that stores CrashLens's own
+//!   warnings and errors in `application_logs` through the writer thread.
+//!
+//! Crash consistency is tested by killing a writer process mid-batch
+//! (`tests/killed_process.rs`).
 
 #![forbid(unsafe_code)]
 
 pub mod budget;
 pub mod emergency;
+pub mod log_layer;
 pub mod maintenance;
 mod migrations;
 pub mod records;
@@ -31,6 +35,7 @@ mod writer;
 
 pub use budget::{BudgetPolicy, BudgetReport};
 pub use emergency::EmergencyLog;
+pub use log_layer::{DatabaseLogLayer, LogLayerStats, LogLayerStatsSnapshot, LogSession};
 pub use maintenance::{MaintenancePolicy, MaintenanceReport};
 pub use migrations::{checksum, latest_version, Migration, MigrationReport, MIGRATIONS};
 pub use records::{Durability, Record};

@@ -22,6 +22,15 @@ pub const EMERGENCY_FORMAT: &str = "CLE1";
 /// below `emergency::MAX_LINE_BYTES` and is never cut mid-JSON.
 const EMERGENCY_MESSAGE_BYTES: usize = 2048;
 
+/// Longest `fields_json` kept in an emergency line (escaping at most
+/// doubles it). Longer field sets are replaced by
+/// [`EMERGENCY_FIELDS_OMITTED`].
+const EMERGENCY_FIELDS_BYTES: usize = 1024;
+const EMERGENCY_FIELDS_OMITTED: &str = r#"{"_omitted":"fields too long for the emergency log"}"#;
+
+/// Longest log target kept in an emergency line.
+const EMERGENCY_TARGET_BYTES: usize = 256;
+
 /// How quickly a record must reach disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Durability {
@@ -82,6 +91,10 @@ pub struct LogRow {
     pub level: LogLevel,
     pub target: String,
     pub message: String,
+    /// Structured event fields as a JSON object, if any. Absent in
+    /// emergency lines written before this field existed.
+    #[serde(default)]
+    pub fields_json: Option<String>,
     pub service_session_id: Option<i64>,
 }
 
@@ -164,14 +177,16 @@ impl Record {
             }
             Self::Log(l) => {
                 conn.prepare_cached(
-                    "INSERT INTO application_logs (ts_utc_ms, level, target, message, service_session_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO application_logs
+                         (ts_utc_ms, level, target, message, fields_json, service_session_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )?
                 .execute(params![
                     l.ts.as_i64(),
                     l.level.as_str(),
                     l.target,
                     truncate_utf8(&l.message, MAX_LOG_MESSAGE_BYTES),
+                    l.fields_json,
                     l.service_session_id,
                 ])?;
             }
@@ -199,8 +214,16 @@ impl Record {
                     .chars()
                     .map(|c| if c.is_control() { ' ' } else { c })
                     .collect();
+                let fields_json = match &l.fields_json {
+                    Some(f) if f.len() > EMERGENCY_FIELDS_BYTES => {
+                        Some(EMERGENCY_FIELDS_OMITTED.to_owned())
+                    }
+                    other => other.clone(),
+                };
                 let shortened = Self::Log(LogRow {
+                    target: truncate_utf8(&l.target, EMERGENCY_TARGET_BYTES).to_owned(),
                     message: truncate_utf8(&clean, EMERGENCY_MESSAGE_BYTES).to_owned(),
+                    fields_json,
                     ..l.clone()
                 });
                 serde_json::to_string(&shortened)
@@ -249,6 +272,7 @@ mod tests {
             level,
             target: "t".into(),
             message: message.into(),
+            fields_json: None,
             service_session_id: Some(3),
         })
     }
@@ -314,6 +338,56 @@ mod tests {
         };
         assert!(parsed.message.starts_with("a b"));
         assert_eq!(parsed.message.len(), EMERGENCY_MESSAGE_BYTES);
+    }
+
+    #[test]
+    fn emergency_line_keeps_short_fields_and_replaces_long_ones() {
+        let with_fields = |fields: String| {
+            let Record::Log(mut row) = log(LogLevel::Error, "m") else {
+                unreachable!()
+            };
+            row.fields_json = Some(fields);
+            Record::Log(row)
+        };
+        let short = with_fields(r#"{"disk":"C:","latency_ms":1200}"#.to_owned());
+        let line = short.to_emergency_line(UtcMillis(1));
+        assert_eq!(Record::parse_emergency_line(&line), Some(short));
+
+        let long = with_fields(format!(r#"{{"x":"{}"}}"#, "\\\"".repeat(5_000)));
+        let line = long.to_emergency_line(UtcMillis(1));
+        assert!(line.len() < crate::emergency::MAX_LINE_BYTES);
+        let Some(Record::Log(parsed)) = Record::parse_emergency_line(&line) else {
+            panic!("line must parse");
+        };
+        assert_eq!(parsed.fields_json.as_deref(), Some(EMERGENCY_FIELDS_OMITTED));
+    }
+
+    #[test]
+    fn emergency_line_without_fields_json_still_parses() {
+        // Lines written before `fields_json` existed.
+        let line = r#"CLE1 5 {"kind":"log","ts":1,"level":"warn","target":"t","message":"m","service_session_id":null}"#;
+        let Some(Record::Log(parsed)) = Record::parse_emergency_line(line) else {
+            panic!("line must parse");
+        };
+        assert_eq!(parsed.fields_json, None);
+    }
+
+    #[test]
+    fn log_fields_are_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open_writer(&dir.path().join("l.db")).unwrap();
+        db.migrate().unwrap();
+        let Record::Log(mut row) = log(LogLevel::Warn, "slow disk") else {
+            unreachable!()
+        };
+        row.service_session_id = None;
+        row.fields_json = Some(r#"{"disk":"C:"}"#.to_owned());
+        Record::Log(row).apply(db.connection()).unwrap();
+        let fields: Option<String> = db
+            .connection()
+            .query_row("SELECT fields_json FROM application_logs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fields.as_deref(), Some(r#"{"disk":"C:"}"#));
     }
 
     #[test]

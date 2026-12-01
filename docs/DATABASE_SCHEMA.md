@@ -219,5 +219,25 @@ thread when it starts and before every maintenance pass:
 
 Unreadable lines and rejected records (for example a heartbeat for an
 unknown session) are counted (`replay_lost_rows`) and logged as warnings.
+
+## Application logs (implemented: `crates/crashlens-storage/src/log_layer.rs`)
+
+`DatabaseLogLayer` is a `tracing` layer that turns CrashLens's own events
+into `application_logs` rows through the writer thread.
+
+- **Levels:** `warn` and `error` by default (constructor argument).
+  `error` rows are critical (committed immediately; emergency log if the
+  queue is full); the others are routine and dropped and counted when the
+  queue is full.
+- **Columns:** `target` (≤ 256 B), `message` (≤ 4 KiB), `fields_json`
+  (the event's other fields as a JSON object: ≤ 512 B per value, ≤ 2 KiB
+  in total; fields that do not fit are counted in `_omitted_fields`),
+  `service_session_id` from the shared `LogSession` (`NULL` until set).
+- **No feedback loops:** events with a `crashlens_storage` target are never
+  stored, and a thread-local guard ignores events raised while the layer
+  is handling one.
+- Span context is not stored.
+- In emergency lines, `fields_json` over 1 KiB is replaced by an
+  `_omitted` marker so the line stays under 8 KiB.
 Heartbeats never move backwards, so replaying an old heartbeat cannot hide a
 newer one.

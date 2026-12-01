@@ -56,6 +56,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Versioned, parseable emergency-log lines (`CLE1 <ts> <json>`);
   `Record::to_emergency_line` / `Record::parse_emergency_line`.
 
+### Added (Phase 2, part 5)
+- `DatabaseLogLayer`: a `tracing` layer that stores CrashLens's own
+  events (default `warn` and above) in `application_logs` through the
+  writer thread, with bounded `fields_json`, the current service session
+  (`LogSession`) and drop counters (`LogLayerStats`). Events from
+  `crashlens_storage` are never stored, to avoid feedback loops.
+
+- Killed-process recovery test (`crates/crashlens-storage/tests/killed_process.rs`):
+  a child writer process is terminated mid-batch in 4 rounds; the database
+  must pass `quick_check` and foreign key checks, contain no partial
+  batch, lose no committed batch and remain writable.
+
+### Changed (Phase 2, part 5)
+- `LogRow` has a `fields_json` field; it is stored in
+  `application_logs.fields_json` and kept (or replaced by an "omitted"
+  marker when too long) in emergency-log lines. Older lines still parse.
+- `crashlens-storage` depends on `tracing-subscriber` (already in the
+  workspace).
+
 ### Changed (Phase 2, part 4)
 - Heartbeat updates never move `last_heartbeat_*` backwards.
 - Emergency log: maximum line 8 KiB (was 1 KiB) and minimum cap 32 KiB;
