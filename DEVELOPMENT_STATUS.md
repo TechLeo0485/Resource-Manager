@@ -575,3 +575,15 @@ Clippy stopped at 4 errors before any test ran. All are fixed:
 Cargo stops at the first failing crates, so more errors are expected in
 the crates that did not finish (collector, ipc, service, cli). The UI
 job's result was not reported.
+
+### 2026-12-04: CI round 2 (core job, tests)
+
+- Clippy is clean, and every crate except the UI compiles. Analyzer: 38 of
+  39 tests passed (the other crates' tests did not run because cargo
+  stopped).
+- **Real bug found by `kp41_without_bugcheck_is_an_unexpected_shutdown_with_bounds`.**
+  A boot writes several start markers (Kernel-General 12, then EventLog
+  6005 about 10 s later). Detection used the latest one as the boot start,
+  so `occurred_latest` was up to a few seconds too late. Fixed in
+  `analyzer/detection.rs`: the boot start is now the earliest start marker
+  within 2 min of the last one (`SAME_BOOT_MARKERS_MS`).

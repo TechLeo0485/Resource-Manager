@@ -34,6 +34,8 @@ const USER32: &str = "User32";
 pub const CLUSTER_MS: i64 = 15 * 60_000;
 /// How far before a crash marker the boot-start event may be.
 const BOOT_START_LOOKBACK_MS: i64 = 30 * 60_000;
+/// Start markers of one boot are written within this span of each other.
+const SAME_BOOT_MARKERS_MS: i64 = 2 * 60_000;
 /// The last sign of life is only searched this far back.
 const LIFE_LOOKBACK_MS: i64 = 7 * 24 * 3_600_000;
 
@@ -145,6 +147,8 @@ fn incident_from_cluster(
     }
 
     // The boot that reported the crash started shortly before the marker.
+    // One boot writes several start markers (Kernel-General 12, then
+    // EventLog 6005 seconds later); the boot began at the first of them.
     let boot_start = sorted
         .iter()
         .rev()
@@ -153,7 +157,14 @@ fn incident_from_cluster(
                 && e.time <= anchor.time
                 && anchor.time.0 - e.time.0 <= BOOT_START_LOOKBACK_MS
         })
-        .map(|e| e.time);
+        .map(|last| {
+            sorted
+                .iter()
+                .filter(|e| is_boot_start(e) && e.time <= last.time && last.time.0 - e.time.0 <= SAME_BOOT_MARKERS_MS)
+                .map(|e| e.time)
+                .min()
+                .unwrap_or(last.time)
+        });
     let latest = boot_start.unwrap_or(anchor.time);
 
     // Last sign of life before that boot.
