@@ -59,7 +59,7 @@ jobs:
         run: cargo clippy --workspace --exclude crashlens-ui --all-targets -- -D warnings
 
       - name: test
-        run: cargo test --workspace --exclude crashlens-ui
+        run: cargo test --workspace --exclude crashlens-ui --no-fail-fast
 
       - name: Release build
         run: cargo build --release --workspace --exclude crashlens-ui

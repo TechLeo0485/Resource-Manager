@@ -604,3 +604,19 @@ job's result was not reported.
   due at 120 s. The expectation is corrected; the scheduler is unchanged.
 - Tests of storage, service, ipc, core and platform-windows have not run
   yet (cargo stopped at the collector).
+
+### 2026-12-04: CI round 4 (core job, tests)
+
+- Passed: collector (both round 3 fixes work), plus the crates before it.
+  Service: 7/8.
+- **SQL bug found by `detect::tests::simulated_history_is_reconstructed_once`.**
+  `storage::sessions::record_dumps` relinked dumps found before their
+  incident with an `UPDATE` whose correlated subquery referenced
+  `crash_dumps.file_modified_utc_ms` in its `ORDER BY`; SQLite rejects it
+  ("no such column"), so every dump scan with an unlinked dump failed.
+  Fixed: the unlinked dumps are read and relinked row by row with the
+  same incident query as new dumps (`incident_for_dump`). New test
+  `dumps_found_before_their_incident_are_relinked`. **Unverified until CI.**
+- CI now runs `cargo test --no-fail-fast`, so one round reports every
+  failing crate. Storage, ipc, core and platform-windows tests have not
+  run yet (cargo stopped at the service).

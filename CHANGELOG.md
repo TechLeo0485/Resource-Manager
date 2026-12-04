@@ -160,6 +160,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Missing lifetime in the service's test helper (first CI run).
 
+### Fixed (Phase 3 to 6 CI rounds)
+- Clippy findings (`unnecessary_sort_by`, `needless_lifetimes`,
+  `type_complexity`).
+- Boot start detection uses the earliest start marker of a boot
+  (Kernel-General 12 before EventLog 6005).
+- Event-data redaction no longer leaks the part of a profile name after a
+  space (`C:\Users\First Last\...`).
+- Dumps found before their incident are relinked without the SQL that
+  SQLite rejected ("no such column" in a correlated `ORDER BY`).
+- CI runs `cargo test --no-fail-fast`.
+
 ### Notes
 - CI is green on Windows for all crates, including the Qt dashboard
   (latest: Phase 2 part 5, tracing layer and killed-process test, 118 tests).

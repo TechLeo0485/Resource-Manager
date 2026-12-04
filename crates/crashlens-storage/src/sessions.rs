@@ -287,16 +287,7 @@ pub struct DumpFile {
 pub fn record_dumps(conn: &Connection, files: &[DumpFile], now: UtcMillis) -> rusqlite::Result<usize> {
     let mut new = 0;
     for f in files {
-        let incident: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM crash_incidents
-                 WHERE ?1 BETWEEN COALESCE(occurred_earliest_utc_ms, occurred_utc_ms, detected_utc_ms) - 60000
-                               AND COALESCE(occurred_latest_utc_ms, occurred_utc_ms, detected_utc_ms) + 1800000
-                 ORDER BY ABS(COALESCE(occurred_latest_utc_ms, occurred_utc_ms) - ?1) LIMIT 1",
-                params![f.modified.as_i64()],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let incident = incident_for_dump(conn, f.modified.as_i64())?;
         new += conn.execute(
             "INSERT INTO crash_dumps (crash_incident_id, file_path, file_size_bytes, file_modified_utc_ms,
                  dump_kind, discovered_utc_ms)
@@ -305,19 +296,40 @@ pub fn record_dumps(conn: &Connection, files: &[DumpFile], now: UtcMillis) -> ru
             params![incident, f.path, f.size_bytes, f.modified.as_i64(), f.kind, now.as_i64()],
         )?;
     }
-    // Dumps found before their incident was detected.
-    conn.execute(
-        "UPDATE crash_dumps SET crash_incident_id = (
-             SELECT ci.id FROM crash_incidents ci
-             WHERE crash_dumps.file_modified_utc_ms BETWEEN
-                   COALESCE(ci.occurred_earliest_utc_ms, ci.occurred_utc_ms, ci.detected_utc_ms) - 60000
-               AND COALESCE(ci.occurred_latest_utc_ms, ci.occurred_utc_ms, ci.detected_utc_ms) + 1800000
-             ORDER BY ABS(COALESCE(ci.occurred_latest_utc_ms, ci.occurred_utc_ms) - crash_dumps.file_modified_utc_ms)
-             LIMIT 1)
-         WHERE crash_incident_id IS NULL",
-        [],
-    )?;
+    // Dumps found before their incident was detected. Relinked row by row
+    // with the same query: SQLite does not resolve outer-table columns in
+    // the ORDER BY of a correlated subquery inside UPDATE.
+    let unlinked: Vec<(i64, i64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, file_modified_utc_ms FROM crash_dumps WHERE crash_incident_id IS NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, modified) in unlinked {
+        if let Some(incident) = incident_for_dump(conn, modified)? {
+            conn.execute(
+                "UPDATE crash_dumps SET crash_incident_id = ?1 WHERE id = ?2",
+                params![incident, id],
+            )?;
+        }
+    }
     Ok(new)
+}
+
+/// The incident a dump written at `modified_ms` belongs to: the one whose
+/// occurrence window (minus 1 minute, plus 30 minutes) contains it, nearest
+/// first.
+fn incident_for_dump(conn: &Connection, modified_ms: i64) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT id FROM crash_incidents
+         WHERE ?1 BETWEEN COALESCE(occurred_earliest_utc_ms, occurred_utc_ms, detected_utc_ms) - 60000
+                       AND COALESCE(occurred_latest_utc_ms, occurred_utc_ms, detected_utc_ms) + 1800000
+         ORDER BY ABS(COALESCE(occurred_latest_utc_ms, occurred_utc_ms) - ?1) LIMIT 1",
+        params![modified_ms],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// Dump analysis status (`crash_dumps.analysis_status`).
@@ -829,6 +841,35 @@ mod tests {
         let linked: i64 = c.query_row("SELECT COUNT(*) FROM crash_dumps WHERE crash_incident_id = ?1", [id], |r| r.get(0)).unwrap();
         assert_eq!(linked, 1);
         assert_eq!(incidents_needing_analysis(c, 1, 10).unwrap(), [id]);
+    }
+
+    #[test]
+    fn dumps_found_before_their_incident_are_relinked() {
+        let (_d, db) = open();
+        let c = db.connection();
+        let dump = DumpFile { path: "C:\\Windows\\Minidump\\early.dmp".into(), size_bytes: Some(1), modified: UtcMillis(6_100_000), kind: "minidump" };
+        let far = DumpFile { path: "C:\\Windows\\Minidump\\far.dmp".into(), size_bytes: None, modified: UtcMillis(90_000_000), kind: "minidump" };
+        assert_eq!(record_dumps(c, &[dump, far], UtcMillis(1)).unwrap(), 2);
+        let incident = NewIncident {
+            uid: "evt-late".into(),
+            boot_session_id: None,
+            classification: IncidentClass::BlueScreen,
+            detection_source: "event_log".into(),
+            detected: UtcMillis(10_000_000),
+            occurred: Some(UtcMillis(5_000_000)),
+            occurred_earliest: Some(UtcMillis(5_000_000)),
+            occurred_latest: Some(UtcMillis(6_000_000)),
+            bugcheck_code: None,
+            bugcheck_params: None,
+            notes: None,
+        };
+        let id = insert_incident(c, &incident).unwrap().unwrap();
+        assert_eq!(record_dumps(c, &[], UtcMillis(2)).unwrap(), 0);
+        let link = |p: &str| -> Option<i64> {
+            c.query_row("SELECT crash_incident_id FROM crash_dumps WHERE file_path = ?1", [p], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(link("C:\\Windows\\Minidump\\early.dmp"), Some(id));
+        assert_eq!(link("C:\\Windows\\Minidump\\far.dmp"), None, "outside every window stays unlinked");
     }
 
     #[test]
