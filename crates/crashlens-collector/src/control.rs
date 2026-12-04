@@ -325,7 +325,8 @@ mod tests {
         s.postpone(Task::Detection, t0 + 120 * S);
         assert_eq!(s.take_due(t0), [Task::Heartbeat]);
         assert!(!s.take_due(t0 + 60 * S).contains(&Task::Detection));
-        assert_eq!(s.take_due(t0 + 120 * S), [Task::Detection]);
+        // The 30 s heartbeat is due again at 120 s too.
+        assert_eq!(s.take_due(t0 + 120 * S), [Task::Heartbeat, Task::Detection]);
     }
 
     #[test]

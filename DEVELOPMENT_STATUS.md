@@ -587,3 +587,20 @@ job's result was not reported.
   so `occurred_latest` was up to a few seconds too late. Fixed in
   `analyzer/detection.rs`: the boot start is now the earliest start marker
   within 2 min of the last one (`SAME_BOOT_MARKERS_MS`).
+
+### 2026-12-04: CI round 3 (core job, tests)
+
+- Passed: analyzer 39/39 (the boot-start fix works), CLI 3/3. Collector:
+  27/29.
+- **Privacy bug found by `redaction_keeps_shared_folders_and_system_sids`.**
+  The event-data redaction ended a profile folder name at the first space,
+  so `C:\Users\Alice Smith\x.exe` became `C:\Users\<user> Smith\x.exe`,
+  leaking part of the name. Fixed in `collector/eventlog.rs`: the folder
+  runs to the next path separator, or ends at the first whitespace when no
+  separator follows (free text). Three test cases added. The report
+  redaction (`analyzer/report.rs`) never ended names at spaces and was
+  not affected.
+- `postponed_task_waits` was a test mistake: the 30 s heartbeat is also
+  due at 120 s. The expectation is corrected; the scheduler is unchanged.
+- Tests of storage, service, ipc, core and platform-windows have not run
+  yet (cargo stopped at the collector).

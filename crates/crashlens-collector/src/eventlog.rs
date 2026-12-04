@@ -278,8 +278,17 @@ fn redact_profiles(value: &str) -> String {
         if let Some(prefix) = hit {
             let start = i + prefix.len();
             out.push_str(&value[i..start]);
-            let sep = |c: char| c == '\\' || c == '/' || c == '"' || c == '\'' || c.is_whitespace();
-            let len = value[start..].find(sep).unwrap_or(value.len() - start);
+            // Profile folder names may contain spaces ("Alice Smith"). The
+            // folder runs to the next path separator when one follows
+            // within the same path; otherwise (free text) it ends at the
+            // first whitespace.
+            let tail = &value[start..];
+            let hard_end = |c: char| c == '"' || c == '\'' || c == ';' || c == ',' || c == '|' || c.is_control();
+            let path_end = tail.find(hard_end).unwrap_or(tail.len());
+            let len = match tail[..path_end].find(['\\', '/']) {
+                Some(n) => n,
+                None => tail[..path_end].find(char::is_whitespace).unwrap_or(path_end),
+            };
             let folder = &value[start..start + len];
             // Shared profile folders name no person.
             if ["public", "default", "all users", "default user"].contains(&folder.to_ascii_lowercase().as_str()) || len == 0 {
@@ -481,6 +490,9 @@ mod tests {
         assert_eq!(redact("by S-1-5-21-111-222-333-1001 at"), "by <sid> at");
         assert_eq!(redact("S-1-5-18"), "S-1-5-18");
         assert_eq!(redact("ünïcode \\Users\\Zoë\\é"), "ünïcode \\Users\\<user>\\é");
+        assert_eq!(redact("file C:\\Users\\bob not found"), "file C:\\Users\\<user> not found");
+        assert_eq!(redact("'C:\\Users\\Ann Lee\\a b.txt', x"), "'C:\\Users\\<user>\\a b.txt', x");
+        assert_eq!(redact("C:\\Users\\All Users\\x"), "C:\\Users\\All Users\\x");
     }
 
     #[test]
