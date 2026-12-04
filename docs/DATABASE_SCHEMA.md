@@ -178,8 +178,13 @@ this with measured numbers.
 
 | Class | Examples | Commit |
 |---|---|---|
-| Critical | incident rows, heartbeat, boot/service session start and stop, KP41/BugCheck/WHEA events | immediately, in its own transaction |
-| Routine | metrics, informational events, logs | batched (≤ `batch_max_rows` or `batch_max_delay_ms`) |
+| Critical | incident rows, heartbeat, boot/service session start and stop | immediately, in its own transaction |
+| Routine | metrics, Windows events (all, with their bookmark; see below), logs | batched (≤ `batch_max_rows` or `batch_max_delay_ms`) |
+
+Windows events were planned as critical. They are routine because the
+Event Log already keeps them durably: a batch that is lost (or still
+uncommitted when the machine stops) is read again from the last stored
+bookmark. Batches can also exceed the 8 KiB emergency-line limit.
 
 **Implemented (writer thread, `crates/crashlens-storage/src/writer.rs`):**
 
@@ -220,6 +225,34 @@ thread when it starts and before every maintenance pass:
 Unreadable lines and rejected records (for example a heartbeat for an
 unknown session) are counted (`replay_lost_rows`) and logged as warnings.
 
+## Windows events (implemented: `crates/crashlens-storage/src/records.rs`, `crates/crashlens-collector/src/eventlog.rs`)
+
+Status: written, **awaiting CI**. The Win32 reader that feeds it is not
+written yet.
+
+- **Record:** `Record::WindowsEvents(WindowsEventBatch)`: the events read
+  from one channel plus that channel's bookmark after them, applied in one
+  savepoint. Either all of it is stored or none of it.
+- **Deduplication:** `INSERT … ON CONFLICT (channel, record_id,
+  time_created_utc_ms) DO NOTHING`. Reading the same events twice (after
+  a restart, or backfill overlapping the live subscription) stores them
+  once. A cleared log reuses record IDs; the creation time keeps those
+  events apart.
+- **Bookmark:** `event_bookmarks` is upserted per channel; a batch without
+  a bookmark leaves the saved one unchanged. `event_bookmark(conn,
+  channel)` reads it at start.
+- **Rule for the reader (Phase 3, Win32 side):** after a batch is dropped
+  (`SubmitOutcome::Dropped`), the reader must not submit a later bookmark
+  until the dropped events have been submitted again (merged into the next
+  batch), or it must restart from the last stored bookmark. Otherwise the
+  bookmark would move past events that were never stored.
+- **Columns written:** `channel`, `provider` (`Provider/@Name`),
+  `event_id` (without qualifiers), `record_id`, `level`,
+  `time_created_utc_ms`, `category` (`EventCategory::as_str` for catalog
+  events), `data_json` (≤ 8 KiB, see `docs/SECURITY.md`),
+  `ingested_utc_ms`. `message` (rendered text) and `boot_session_id`
+  (Phase 4) are left `NULL`.
+
 ## Application logs (implemented: `crates/crashlens-storage/src/log_layer.rs`)
 
 `DatabaseLogLayer` is a `tracing` layer that turns CrashLens's own events
@@ -241,3 +274,39 @@ into `application_logs` rows through the writer thread.
   `_omitted` marker so the line stays under 8 KiB.
 Heartbeats never move backwards, so replaying an old heartbeat cannot hide a
 newer one.
+
+## Sessions, incidents, metrics and analyses (written in iteration 11, not yet compiled)
+
+Code: `crates/crashlens-storage/src/{rows,sessions,queries}.rs`. No schema
+change: schema v1 already has these tables.
+
+- **Record kinds added:** `service_stop` (critical: the clean-stop
+  marker), `cpu`, `gpu`, `disk`, `processes` (one record holds the top-N
+  rows of one sample), `system`, `sensor`, `resource_usage`, `anomaly`
+  (routine). Unavailable values are `NULL`. A `sensor` row has either a
+  value or an `unavailable_reason` (CHECK constraint); unavailable reasons
+  are written only when they change.
+- **Heartbeat** also updates `boot_sessions.last_heartbeat_utc_ms`, which
+  is the "last sign of life" that bounds when a crash happened.
+- **Work that needs the database's answer** runs on the writer thread as a
+  job (`WriterHandle::run_job`): starting sessions (at startup, before
+  the writer thread exists), crash detection, boot-end classification,
+  dump file records, the driver inventory diff and analysis results. The
+  single-writer rule holds.
+- **Boot identity:** `upsert_boot_session` matches the Windows boot
+  counter plus a boot time within 10 min (2 min without a counter).
+- **Incidents:** `insert_incident` ignores duplicate `incident_uid`s, so
+  detection can run repeatedly over the same events. Dump files are
+  linked to the incident whose window contains their time (up to 30 min
+  after the latest bound).
+- **Driver changes:** the first snapshot is the baseline (no changes);
+  later snapshots add `added`, `removed` and `updated` rows with source
+  `inventory_diff`.
+- **Analyses:** `save_analysis` stores the result and its evidence and
+  marks it as the incident's current analysis. `incidents_needing_analysis`
+  finds incidents without a current analysis from the running ruleset.
+- **Readers** (`queries.rs`, read-only connections): incident list and
+  lookup by number or UID, stored analysis, event search (`LIKE` with
+  escaped `%`/`_`), metric series (raw ≤ 6 h, 1 min ≤ 14 d, else 15 min),
+  overview, latest processes, dump list, hardware items, driver changes,
+  latest resource usage and application logs.

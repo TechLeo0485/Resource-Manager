@@ -10,6 +10,14 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod eventlog;
+pub mod nvme;
+pub mod nvml;
+pub mod pdh;
+pub mod pipe;
+pub mod service;
+pub mod system;
+
 use crashlens_core::reading::Reading;
 
 /// Physical and commit memory status at one instant.

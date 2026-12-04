@@ -56,5 +56,17 @@ acpi_thermal_zone = true
 # External sensor applications need explicit approval. Only "none" is supported.
 external_provider = "none"
 
+[events]
+# How far back the first read of the Windows event logs goes (0 = only new events).
+backfill_days = 30
+
+[dumps]
+# minidump_dir = 'C:\Windows\Minidump'   # default: %SystemRoot%\Minidump
+# cdb_path = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+# Downloading symbols from the Microsoft symbol server is a network
+# connection (module names and build IDs are sent). Off unless you opt in.
+allow_symbol_server = false
+analysis_timeout_secs = 300
+
 [logging]
 level = "info"

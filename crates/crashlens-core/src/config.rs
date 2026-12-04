@@ -13,6 +13,8 @@ pub struct Config {
     pub governor: GovernorConfig,
     pub analysis: AnalysisConfig,
     pub sensors: SensorConfig,
+    pub events: EventsConfig,
+    pub dumps: DumpsConfig,
     pub logging: LoggingConfig,
 }
 
@@ -173,6 +175,46 @@ impl Default for SensorConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct EventsConfig {
+    /// How far back the first read of each channel goes, in days. 0 reads
+    /// only events written after the service starts.
+    pub backfill_days: u32,
+}
+
+impl Default for EventsConfig {
+    fn default() -> Self {
+        Self { backfill_days: 30 }
+    }
+}
+
+/// Crash dump discovery and optional analysis with the Windows debugger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DumpsConfig {
+    /// Overrides `%SystemRoot%\Minidump`.
+    pub minidump_dir: Option<PathBuf>,
+    /// Path to `cdb.exe`. Without it, known Windows SDK locations are
+    /// checked; if none exists, dump analysis is reported as unavailable.
+    pub cdb_path: Option<PathBuf>,
+    /// Allow cdb to download symbols from the Microsoft symbol server.
+    /// This is a network connection and is off unless the user opts in.
+    pub allow_symbol_server: bool,
+    pub analysis_timeout_secs: u32,
+}
+
+impl Default for DumpsConfig {
+    fn default() -> Self {
+        Self {
+            minidump_dir: None,
+            cdb_path: None,
+            allow_symbol_server: false,
+            analysis_timeout_secs: 300,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct LoggingConfig {
     pub level: String,
 }
@@ -314,6 +356,15 @@ impl Config {
         )?;
 
         check(
+            self.events.backfill_days <= 365,
+            "events.backfill_days must be at most 365",
+        )?;
+        check(
+            (30..=3600).contains(&self.dumps.analysis_timeout_secs),
+            "dumps.analysis_timeout_secs must be between 30 and 3600",
+        )?;
+
+        check(
             LOG_LEVELS.contains(&self.logging.level.as_str()),
             "logging.level must be one of error, warn, info, debug, trace",
         )?;
@@ -371,6 +422,15 @@ mod tests {
     fn invalid_governor_budget_is_rejected() {
         assert!(Config::from_toml_str("[governor]\nmax_cpu_pct = 0.0\n").is_err());
         assert!(Config::from_toml_str("[governor]\nmax_cpu_pct = 150.0\n").is_err());
+    }
+
+    #[test]
+    fn events_and_dumps_are_validated() {
+        assert!(Config::from_toml_str("[events]\nbackfill_days = 400\n").is_err());
+        assert!(Config::from_toml_str("[dumps]\nanalysis_timeout_secs = 5\n").is_err());
+        let c = Config::from_toml_str("[events]\nbackfill_days = 0\n").unwrap();
+        assert_eq!(c.events.backfill_days, 0);
+        assert!(!Config::default().dumps.allow_symbol_server);
     }
 
     #[test]

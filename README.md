@@ -69,7 +69,11 @@ $env:QMAKE = 'C:\Qt\6.8.3\msvc2022_64\bin\qmake.exe'
 scripts\build.ps1 -Release        # everything, including the dashboard
 ```
 
-## Running (what works today)
+## Running
+
+Verified in CI: `config`, `db`, `snapshot` and `crashlens-service
+--check`. Everything else below was written in iteration 11 and has
+**not passed CI yet** (see `DEVELOPMENT_STATUS.md`).
 
 ```powershell
 crashlens config defaults                 # print the default configuration
@@ -77,13 +81,35 @@ crashlens config validate config\default.toml
 crashlens db init --db .\local\test.db    # create a database
 crashlens db status --db .\local\test.db  # schema, journal mode, size, integrity
 crashlens snapshot                        # uptime and memory, read-only
-crashlens events                          # watched Windows events
+crashlens events watched                  # watched Windows events
 crashlens-service --check --data-dir .\local\data
-crashlens-ui                              # dashboard shell (placeholder pages)
+
+# Monitoring in the foreground (no installation; Ctrl+C stops it).
+# Reading the System log and drive health may need an elevated shell.
+crashlens-service --console --data-dir .\local\data
+
+crashlens --data-dir .\local\data status
+crashlens --data-dir .\local\data incidents
+crashlens --data-dir .\local\data incident 1
+crashlens --data-dir .\local\data report 1 --format html --out report.html
+crashlens --data-dir .\local\data metrics cpu_usage --hours 6
+crashlens --data-dir .\local\data events list --hours 24 --provider Kernel-Power
+crashlens dumps analyze C:\Windows\Minidump\<file>.dmp   # needs cdb.exe (Windows SDK)
+crashlens-ui                              # dashboard (reads %ProgramData%\CrashLens or CRASHLENS_DATA_DIR)
 ```
 
-The service does not run continuously yet, and nothing installs it as a
-Windows service.
+### Installing as a Windows service (your decision)
+
+Nothing installs CrashLens automatically. From an elevated PowerShell:
+
+```powershell
+scripts\install-service.ps1       # asks before each change; -WhatIf to preview
+scripts\uninstall-service.ps1     # keeps collected data unless -RemoveData
+```
+
+The service runs as LocalSystem and writes `%ProgramData%\CrashLens`.
+Interactive users can read that folder (for the dashboard); only the
+service writes it.
 
 ## Troubleshooting
 

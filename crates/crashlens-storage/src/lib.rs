@@ -29,6 +29,9 @@ pub mod log_layer;
 pub mod maintenance;
 mod migrations;
 pub mod records;
+pub mod rows;
+pub mod sessions;
+pub mod queries;
 pub mod replay;
 pub mod retention;
 mod writer;
@@ -38,11 +41,11 @@ pub use emergency::EmergencyLog;
 pub use log_layer::{DatabaseLogLayer, LogLayerStats, LogLayerStatsSnapshot, LogSession};
 pub use maintenance::{MaintenancePolicy, MaintenanceReport};
 pub use migrations::{checksum, latest_version, Migration, MigrationReport, MIGRATIONS};
-pub use records::{Durability, Record};
+pub use records::{event_bookmark, Durability, Record};
 pub use replay::ReplayReport;
 pub use retention::{RetentionPolicy, RetentionReport};
 pub use writer::{
-    spawn_writer, MaintenanceResult, SubmitOutcome, WriterConfig, WriterHandle, WriterStats,
+    spawn_writer, Job, MaintenanceResult, SubmitOutcome, WriterConfig, WriterHandle, WriterStats,
     WriterStatsSnapshot, WriterThread,
 };
 
@@ -215,6 +218,11 @@ impl Database {
 
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Mutable access for transactions (writer connection only).
+    pub fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 }
 

@@ -71,17 +71,39 @@ not the table.
 
 ## Design choices for low overhead
 
-- No async runtime. A few threads sleeping on kernel objects (waitable
-  timer, pipe, queue).
-- Event Log via push subscriptions, not polling.
-- PDH and native APIs for metrics. WMI only for rare inventory queries.
-- Batched SQLite writes; only critical rows fsync on their own.
-- Samplers reuse buffers; no per-sample heap growth.
-- The resource governor lengthens optional intervals (process, GPU, sensors)
-  when the budget is exceeded; core detection (events, heartbeat) is never
-  throttled.
-- The dashboard renders only on change, and pauses refreshes while hidden or
-  minimized.
+As written in iteration 11 (unverified, unmeasured):
+
+- No async runtime. Four service threads, each blocked on a kernel object:
+  the scheduler waits on the stop event with a timeout until the next
+  task is due (`WaitForMultipleObjects`); the event reader waits on the
+  Event Log signal event; the pipe server waits on an overlapped connect;
+  the writer waits on its queue.
+- Event Log via `EvtSubscribe` pull subscriptions: Windows signals an event
+  when records arrive, and the reader drains them in batches of 64. No
+  timer-driven polling.
+- PDH and native APIs for metrics; no WMI at all so far (inventory comes
+  from the registry and the loaded-driver list).
+- Batched SQLite writes; only critical rows (heartbeat, clean stop, error
+  logs) fsync on their own.
+- Unavailable sensors are recorded once per change, not at every sample.
+- The resource governor doubles optional intervals (CPU, memory, disk, GPU,
+  temperature, processes, drive health, driver inventory) per level, up to
+  ×8, when the service exceeds `governor.max_cpu_pct` or
+  `max_working_set_mb`. Heartbeat, maintenance, self-monitoring and crash
+  detection are never slowed.
+- Self-measurement (`resource_usage`) runs every `governor.evaluation_secs`
+  (default 60 s).
+- Dashboard: no refresh while a page is not shown. Overview refreshes every
+  5 s and Live/App Performance every 10 s, only while visible. Charts get at
+  most two points per bucket (about one bucket per 2 px).
+
+## Service overhead measurement
+
+`scripts\benchmark.ps1` samples the running `crashlens-service` process
+with Windows performance counters (CPU % of all cores, working set,
+private bytes, I/O rates) and writes average, p95 and maximum to
+`benchmarks\service-<date>.md`. It is read-only and must be run by the
+user against a release build. **It has not been run yet.**
 
 ## Expected costs (estimates, to be replaced by measurements)
 

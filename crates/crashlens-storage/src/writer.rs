@@ -136,10 +136,15 @@ struct MaintenanceRequest {
     reply: SyncSender<MaintenanceResult>,
 }
 
+/// Work run on the writer thread with the writer connection, after the
+/// pending batch is committed (see [`WriterHandle::run_job`]).
+pub type Job = Box<dyn FnOnce(&mut Database) + Send>;
+
 enum Command {
     Write(Record),
     Flush(SyncSender<()>),
     Maintain(MaintenanceRequest),
+    Job(Job),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +209,15 @@ impl WriterHandle {
             Ok(()) => Some(result),
             Err(_) => None,
         }
+    }
+
+    /// Queues a closure that runs on the writer thread with the writer
+    /// connection, after the pending batch is committed. Used for work that
+    /// needs the database's answer (session rows, incident detection,
+    /// analysis results). The closure reports back through its own channel.
+    /// Returns false if the queue is full or closed (the job is dropped).
+    pub fn run_job(&self, job: Job) -> bool {
+        self.tx.try_push(Command::Job(job)).is_ok()
     }
 
     pub fn stats(&self) -> WriterStatsSnapshot {
@@ -283,11 +297,12 @@ impl Worker {
         let mut records: Vec<Record> = Vec::with_capacity(self.config.batch_max_rows);
         let mut acks: Vec<SyncSender<()>> = Vec::new();
         let mut maintenance: Vec<MaintenanceRequest> = Vec::new();
+        let mut jobs: Vec<Job> = Vec::new();
         loop {
             // Block until there is work; Err means every handle is gone and
             // the queue is empty.
             let Ok(first) = self.rx.recv() else { break };
-            let mut commit_now = accept(first, &mut records, &mut acks, &mut maintenance);
+            let mut commit_now = accept(first, &mut records, &mut acks, &mut maintenance, &mut jobs);
             let deadline = Instant::now() + self.config.batch_max_delay;
             let mut disconnected = false;
 
@@ -298,7 +313,7 @@ impl Worker {
                 }
                 match self.rx.recv_timeout(remaining) {
                     Ok(cmd) => {
-                        commit_now = accept(cmd, &mut records, &mut acks, &mut maintenance);
+                        commit_now = accept(cmd, &mut records, &mut acks, &mut maintenance, &mut jobs);
                     }
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => {
@@ -311,6 +326,9 @@ impl Worker {
             self.commit(&mut records);
             for request in maintenance.drain(..) {
                 self.maintain(request);
+            }
+            for job in jobs.drain(..) {
+                job(&mut self.db);
             }
             for ack in acks.drain(..) {
                 // The requester may have timed out; that is fine.
@@ -416,6 +434,7 @@ fn accept(
     records: &mut Vec<Record>,
     acks: &mut Vec<SyncSender<()>>,
     maintenance: &mut Vec<MaintenanceRequest>,
+    jobs: &mut Vec<Job>,
 ) -> bool {
     match cmd {
         Command::Write(record) => {
@@ -429,6 +448,10 @@ fn accept(
         }
         Command::Maintain(request) => {
             maintenance.push(request);
+            true
+        }
+        Command::Job(job) => {
+            jobs.push(job);
             true
         }
     }

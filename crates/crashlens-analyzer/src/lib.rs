@@ -5,10 +5,17 @@
 //! not probabilities; they map to a coarse [`Confidence`] level. See
 //! `docs/DIAGNOSTIC_RULES.md`.
 //!
-//! This crate currently has the scoring model and the engine. It ships no
-//! diagnostic rules yet (Phase 7), so every analysis is `Inconclusive`.
+//! * [`detection`] finds crashes and classifies boot ends from stored events.
+//! * [`rules`] holds the rule set ([`Engine::standard`]).
+//! * [`bugcheck`] names bug check codes and maps them to hypotheses.
+//! * [`report`] renders an analysis as JSON, HTML or text, with redaction.
 
 #![forbid(unsafe_code)]
+
+pub mod bugcheck;
+pub mod detection;
+pub mod report;
+pub mod rules;
 
 use crashlens_core::classification::IncidentClass;
 use crashlens_core::time::UtcMillis;
@@ -18,7 +25,7 @@ use std::collections::BTreeSet;
 
 pub const ANALYZER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Bumped whenever rules or weights change, so old results can be told apart.
-pub const RULESET_VERSION: u32 = 0;
+pub const RULESET_VERSION: u32 = 1;
 
 /// Standard evidence weights.
 pub mod weight {
@@ -74,6 +81,73 @@ pub enum Polarity {
     Missing,
 }
 
+impl RootCause {
+    /// Stored in `analysis_results.primary_cause` and `analysis_evidence.hypothesis`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CpuOverheating => "cpu_overheating",
+            Self::CpuInstability => "cpu_instability",
+            Self::GpuOverheating => "gpu_overheating",
+            Self::GpuInstability => "gpu_instability",
+            Self::GraphicsDriver => "graphics_driver",
+            Self::RamInstability => "ram_instability",
+            Self::MemoryExhaustion => "memory_exhaustion",
+            Self::StorageFailure => "storage_failure",
+            Self::StorageController => "storage_controller",
+            Self::DriverIncompatibility => "driver_incompatibility",
+            Self::PowerInstability => "power_instability",
+            Self::MotherboardPcie => "motherboard_pcie",
+            Self::WindowsKernel => "windows_kernel",
+            Self::Application => "application",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Human-readable name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CpuOverheating => "CPU overheating",
+            Self::CpuInstability => "CPU instability",
+            Self::GpuOverheating => "GPU overheating",
+            Self::GpuInstability => "GPU hardware instability",
+            Self::GraphicsDriver => "Graphics driver",
+            Self::RamInstability => "Memory (RAM) instability",
+            Self::MemoryExhaustion => "Memory exhaustion",
+            Self::StorageFailure => "Storage device failure",
+            Self::StorageController => "Storage controller or driver",
+            Self::DriverIncompatibility => "Faulty or incompatible driver",
+            Self::PowerInstability => "Power delivery instability",
+            Self::MotherboardPcie => "Motherboard or PCIe device",
+            Self::WindowsKernel => "Windows system files",
+            Self::Application => "Application",
+            Self::Unknown => "Unknown (inconclusive)",
+        }
+    }
+}
+
+impl Confidence {
+    /// Matches the CHECK constraint on `analysis_results.confidence`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inconclusive => "inconclusive",
+            Self::Low => "low",
+            Self::Moderate => "moderate",
+            Self::High => "high",
+        }
+    }
+}
+
+impl Polarity {
+    /// Matches the CHECK constraint on `analysis_evidence.polarity`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Supporting => "supporting",
+            Self::Contradicting => "contradicting",
+            Self::Missing => "missing",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
     pub hypothesis: RootCause,
@@ -82,6 +156,11 @@ pub struct Evidence {
     pub weight: f64,
     pub description: String,
     pub observed_at: Option<UtcMillis>,
+    /// The stored row the evidence comes from, if any.
+    #[serde(default)]
+    pub source_table: Option<String>,
+    #[serde(default)]
+    pub source_row_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -146,19 +225,13 @@ pub fn score_hypothesis(cause: RootCause, evidence: &[Evidence]) -> HypothesisSc
     score
 }
 
-/// Data available to rules for one incident. The data accessors (metrics,
-/// events, dumps in the analysis window) come in Phase 7.
-#[derive(Debug, Clone)]
-pub struct IncidentContext {
-    pub incident_id: i64,
-    pub classification: IncidentClass,
-    pub window_start: UtcMillis,
-    pub window_end: UtcMillis,
-}
+/// Data available to rules for one incident (loaded by the storage crate).
+pub type IncidentContext = crashlens_core::incident::IncidentFacts;
 
 pub trait Rule: Send + Sync {
     fn id(&self) -> &'static str;
-    fn evaluate(&self, ctx: &IncidentContext) -> Vec<Evidence>;
+    /// Evidence for this incident. `so_far` is what earlier rules found.
+    fn evaluate(&self, ctx: &IncidentContext, so_far: &[Evidence]) -> Vec<Evidence>;
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -182,12 +255,21 @@ impl Engine {
         Self { rules }
     }
 
+    /// The engine with every rule of the current ruleset.
+    pub fn standard() -> Self {
+        Self::new(rules::standard_rules())
+    }
+
     pub fn rule_count(&self) -> usize {
         self.rules.len()
     }
 
     pub fn analyze(&self, ctx: &IncidentContext) -> AnalysisOutcome {
-        let evidence: Vec<Evidence> = self.rules.iter().flat_map(|r| r.evaluate(ctx)).collect();
+        let mut evidence: Vec<Evidence> = Vec::new();
+        for rule in &self.rules {
+            let found = rule.evaluate(ctx, &evidence);
+            evidence.extend(found);
+        }
         let causes: BTreeSet<RootCause> = evidence
             .iter()
             .map(|e| e.hypothesis)
@@ -236,16 +318,13 @@ mod tests {
             weight: w,
             description: String::new(),
             observed_at: None,
+            source_table: None,
+            source_row_id: None,
         }
     }
 
     fn ctx() -> IncidentContext {
-        IncidentContext {
-            incident_id: 1,
-            classification: IncidentClass::UnexpectedRestart,
-            window_start: UtcMillis(0),
-            window_end: UtcMillis(1),
-        }
+        IncidentContext::empty(1, IncidentClass::UnexpectedRestart, UtcMillis(0))
     }
 
     struct Fixed(Vec<Evidence>);
@@ -253,7 +332,7 @@ mod tests {
         fn id(&self) -> &'static str {
             "fixed"
         }
-        fn evaluate(&self, _: &IncidentContext) -> Vec<Evidence> {
+        fn evaluate(&self, _: &IncidentContext, _: &[Evidence]) -> Vec<Evidence> {
             self.0.clone()
         }
     }

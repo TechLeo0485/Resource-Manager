@@ -126,8 +126,36 @@ jobs:
       - name: clippy
         run: cargo clippy -p crashlens-ui --all-targets -- -D warnings
 
+      # Data layer and chart downsampling tests (no display needed). Qt
+      # DLLs must be on PATH for the test binary to start.
+      - name: test
+        shell: pwsh
+        run: |
+          $env:PATH = (Join-Path $env:QT_ROOT_DIR 'bin') + ';' + $env:PATH
+          cargo test -p crashlens-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Release build
         run: cargo build -p crashlens-ui --release
+
+      # Starts the dashboard without a display and fails on QML errors
+      # (missing types, bad bindings) or an early exit. No database exists
+      # in the temporary data directory, so the "no database" path is shown.
+      - name: Offscreen smoke test
+        shell: pwsh
+        run: |
+          $env:PATH = (Join-Path $env:QT_ROOT_DIR 'bin') + ';' + $env:PATH
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_FORCE_STDERR_LOGGING = '1'
+          $env:CRASHLENS_DATA_DIR = Join-Path $env:RUNNER_TEMP 'crashlens-smoke'
+          $p = Start-Process target\release\crashlens-ui.exe -PassThru -RedirectStandardError smoke-err.txt -RedirectStandardOutput smoke-out.txt
+          Start-Sleep -Seconds 10
+          $exited = $p.HasExited
+          if (-not $exited) { Stop-Process -Id $p.Id -Force }
+          $log = (Get-Content smoke-err.txt -Raw) + (Get-Content smoke-out.txt -Raw)
+          Write-Output $log
+          if ($exited) { throw "dashboard exited during startup (code $($p.ExitCode))" }
+          if ($log -match '(?m)qrc:/.*(Error|is not a type|is not installed|ReferenceError|TypeError|Cannot assign|Cannot load)') { throw "QML errors during startup" }
 
       - name: Bundle Qt runtime
         shell: pwsh

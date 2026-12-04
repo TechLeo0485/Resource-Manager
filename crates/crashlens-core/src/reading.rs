@@ -63,6 +63,22 @@ impl<T> Reading<T> {
         matches!(self, Self::Available { .. })
     }
 
+    pub fn into_value(self) -> Option<T> {
+        match self {
+            Self::Available { value } => Some(value),
+            Self::Unavailable { .. } => None,
+        }
+    }
+
+    /// The reason text for an unavailable reading (`"<kind>: <detail>"`),
+    /// as stored in `unavailable_reason` columns.
+    pub fn unavailable_text(&self) -> Option<String> {
+        match self {
+            Self::Available { .. } => None,
+            Self::Unavailable { reason } => Some(format!("{:?}: {}", reason.kind, reason.detail)),
+        }
+    }
+
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Reading<U> {
         match self {
             Self::Available { value } => Reading::Available { value: f(value) },

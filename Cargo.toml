@@ -50,6 +50,8 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1.10", features = ["v4", "serde"] }
 clap = { version = "4.5", features = ["derive"] }
 tempfile = "3.10"
+# Event Log XML (EvtRenderEventXml). Pure Rust, no default features needed.
+quick-xml = "0.37"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_System_SystemInformation",

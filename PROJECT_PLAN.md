@@ -30,7 +30,7 @@ are met *in CI*, with any measurements recorded in `DEVELOPMENT_STATUS.md`.
   started):
   ✔ migrator · ✔ schema v1 · ✔ writer thread · ✔ emergency log (append
   and replay) · ✔ retention/aggregation · ✔ budget enforcement ·
-  ✔ controlled checkpoints · ✔ tracing layer · ✔ killed-process test · ✎ measurements (benchmark written; results pending).
+  ✔ controlled checkpoints · ✔ tracing layer · ✔ killed-process test · ✎ measurements (benchmark ran in CI; numbers not yet recorded).
 - **Tests:** migration fresh/idempotent/tamper/too-new; FK and CHECK
   enforcement; interrupted transaction rollback; a child process killed
   mid-batch leaves a consistent DB; retention keeps incident windows;
@@ -48,6 +48,21 @@ are met *in CI*, with any measurements recorded in `DEVELOPMENT_STATUS.md`.
   4101, disk); dedup and bookmark resume; unknown events ignored.
 - **Done when:** backfill on the dev machine imports the historical crash
   events, counts match `Get-WinEvent`, and no subscription polling happens.
+- **Progress** (✔ = passing in CI; ✎ = written, awaiting CI; ☐ = not
+  started):
+  ✎ event XML parsing with redaction and catalog match (fixtures are
+  hand-written in the rendered format; recorded ones from this machine
+  are still to come) · ✎ subscription/backfill query · ✎ event storage
+  with dedup and bookmark · ✎ `EvtSubscribe` pull subscription/bookmarks
+  (Win32) · ✎ backfill horizon setting · ✎ service wiring · ☐ provider
+  names verified on the dev machine.
+
+**Phases 4–14** (iteration 11; ✎ = written, awaiting CI; nothing is
+compiled yet). Per-phase status, including what is still missing, is in
+the table in `DEVELOPMENT_STATUS.md`. In short: ✎ for all deliverables
+except sleep/hibernate handling (4), ATA SMART (6), the CI port-scan
+check (9), pagination (12), and the installer package and soak (14),
+which are ☐. No "Measured" or "Done when" item has been satisfied yet.
 
 ### Phase 4: Boot sessions, heartbeats, crash detection
 - **Deliverables:** boot identity (D6); service sessions; durable heartbeat;

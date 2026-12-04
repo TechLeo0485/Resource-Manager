@@ -6,10 +6,20 @@
 //! must be cheap, must not block for long, and must not allocate per call
 //! beyond the sample itself.
 //!
-//! Implemented so far: memory. CPU, disk, process, GPU and sensor samplers
-//! come in Phases 5 and 6.
+//! * [`MemorySampler`] (this file) and [`samplers`]: CPU, disk, GPU,
+//!   ACPI thermal zone and process samplers.
+//! * [`control`]: schedule, enhanced sampling, anomalies, governor.
+//! * [`eventlog`]: Windows Event Log XML into records (Phase 3).
+//! * [`dumps`]: crash dump discovery and optional debugger analysis.
+//! * [`inventory`]: hardware and driver inventory.
 
 #![forbid(unsafe_code)]
+
+pub mod control;
+pub mod dumps;
+pub mod eventlog;
+pub mod inventory;
+pub mod samplers;
 
 use crashlens_core::reading::Reading;
 use crashlens_core::time::UtcMillis;

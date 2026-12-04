@@ -72,6 +72,60 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the release build in CI; results go to the run summary and the
   `storage-bench` artifact.
 
+### Added (Phase 3, part 1)
+- `crashlens_collector::eventlog`: parses Windows event XML
+  (`EvtRenderEventXml`) into `EventRecord`; matches the watch catalog by
+  channel, provider and event ID; keeps data fields as bounded JSON with
+  user-profile names and account SIDs redacted; drops the computer name,
+  user ID, binary data and message. `channel_query` builds the
+  subscription/backfill query per channel.
+- `UtcMillis::parse_utc` for event timestamps.
+- `Record::WindowsEvents`: events and their channel bookmark stored
+  together, duplicates ignored; `event_bookmark()` reads the saved
+  bookmark.
+- Dependency: `quick-xml` 0.37.
+
+### Added (Phases 3–14, iteration 11; not yet compiled or tested)
+- Event Log reader: Win32 pull subscriptions with a signal event,
+  bookmarks stored with their events, backfill horizon
+  (`[events] backfill_days`), resubscribe after a dropped batch.
+- Metric samplers: CPU (usage, kernel, effective frequency), memory and
+  commit, physical disks (PDH), GPU (NVML loaded from System32, else PDH
+  GPU Engine), ACPI thermal zones, top processes by image name, and NVMe
+  health (read-only IOCTL).
+- Scheduler on a kernel wait (no polling), anomaly rules, bounded
+  enhanced sampling, and a resource governor.
+- Boot and service sessions, crash detection and clustering, occurrence
+  bounds from the last heartbeat, boot-end classification, monitoring
+  interruptions, and dump file discovery.
+- Hardware inventory (registry; no serial numbers) and a loaded-driver
+  diff into `driver_changes`.
+- Analyzer ruleset 1 (15 rules, `docs/DIAGNOSTIC_RULES.md`), bug check
+  table, recommendations, and JSON/text/HTML reports with redaction.
+- Windows service (`--service`) and foreground mode (`--console`);
+  configuration from `<data dir>\config.toml`.
+- Named pipe transport and server: DACL, remote clients rejected,
+  per-request administrator check.
+- CLI: `status`, `events watched|list`, `incidents`, `incident`,
+  `analyze`, `report`, `metrics`, `dumps list|analyze`, and the global
+  `--data-dir`.
+- Dashboard: Overview, Live Monitoring (charts), Crash History, Crash
+  Analyzer (with report export), Hardware, Event Logs, Settings (pause,
+  configuration, theme) and App Performance pages.
+- Scripts `install-service.ps1`, `uninstall-service.ps1` and
+  `benchmark.ps1` (none has been run), and the `benchmarks/` folder.
+- CI: UI unit tests and an offscreen dashboard smoke test.
+
+### Changed (iteration 11)
+- `crashlens events` is now `crashlens events watched`.
+- `crashlens-service` requires a mode (`--check`, `--console` or
+  `--service`).
+- Decision D5: charts use `QtQuick.Shapes`.
+
+### Changed (Phase 3, part 1)
+- Windows events are routine records, not critical (see
+  `docs/DATABASE_SCHEMA.md`, Durability classes).
+
 ### Changed (Phase 2, part 5)
 - `LogRow` has a `fields_json` field; it is stored in
   `application_logs.fields_json` and kept (or replaced by an "omitted"

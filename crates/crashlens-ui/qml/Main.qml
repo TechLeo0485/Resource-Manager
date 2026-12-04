@@ -22,23 +22,14 @@ ApplicationWindow {
     property int currentIndex: 0
 
     readonly property var sections: [
-        { title: qsTr("Overview"), phase: 10,
-          summary: qsTr("System health, service status, usage cards, temperatures, uptime, latest crash and recent critical events.") },
-        { title: qsTr("Live Monitoring"), phase: 11,
-          summary: qsTr("CPU, GPU, RAM and disk charts with configurable time ranges, plus process resource use.") },
-        { title: qsTr("Crash History"), phase: 12,
-          summary: qsTr("Incidents with time, classification, suspected cause, evidence confidence and dump availability.") },
-        { title: qsTr("Crash Analyzer"), phase: 12,
-          summary: qsTr("Primary and alternative causes, supporting, contradicting and missing evidence, timeline and recommendations.") },
-        { title: qsTr("Hardware"), phase: 6,
-          summary: qsTr("CPU, GPU, memory, motherboard, BIOS, storage, drivers, and available and unsupported sensors with reasons.") },
-        { title: qsTr("Event Logs"), phase: 12,
-          summary: qsTr("Searchable Windows events and application logs with severity, source, event ID and time filters.") },
-        { title: qsTr("Settings"), phase: 10,
-          summary: qsTr("Sampling intervals, storage budget, retention, resource limits, startup, sensors, theme, export and monitoring controls.") },
-        { title: qsTr("App Performance"), phase: 14,
-          summary: qsTr("CrashLens CPU, memory, disk I/O, database size, queue use, dropped samples and resource governor activity.") }
+        qsTr("Overview"), qsTr("Live Monitoring"), qsTr("Crash History"), qsTr("Crash Analyzer"),
+        qsTr("Hardware"), qsTr("Event Logs"), qsTr("Settings"), qsTr("App Performance")
     ]
+
+    function openIncident(id) {
+        analyzer.incidentId = id;
+        root.currentIndex = 3;
+    }
 
     T.Theme { id: theme }
     AppState { id: appState }
@@ -69,11 +60,11 @@ ApplicationWindow {
                 Repeater {
                     model: root.sections
                     delegate: C.NavButton {
-                        required property var modelData
+                        required property string modelData
                         required property int index
                         Layout.fillWidth: true
                         colors: theme
-                        text: modelData.title
+                        text: modelData
                         selected: root.currentIndex === index
                         onClicked: root.currentIndex = index
                     }
@@ -82,15 +73,8 @@ ApplicationWindow {
                 Item { Layout.fillHeight: true }
 
                 Label {
-                    Layout.fillWidth: true
                     Layout.leftMargin: 8
-                    text: appState.connected ? qsTr("Service connected") : qsTr("Service not connected")
-                    color: appState.connected ? theme.textMuted : theme.warning
-                    font.pixelSize: 12
-                }
-                Label {
-                    Layout.leftMargin: 8
-                    text: qsTr("Version %1").arg(appState.version)
+                    text: qsTr("Local only. Version %1").arg(appState.version)
                     color: theme.textMuted
                     font.pixelSize: 12
                 }
@@ -108,16 +92,49 @@ ApplicationWindow {
             Layout.fillHeight: true
             currentIndex: root.currentIndex
 
-            Repeater {
-                model: root.sections
-                delegate: P.PlaceholderPage {
-                    required property var modelData
-                    colors: theme
-                    title: modelData.title
-                    phase: modelData.phase
-                    summary: modelData.summary
-                    serviceStatus: appState.status
-                }
+            P.OverviewPage {
+                colors: theme
+                app: appState
+                active: root.currentIndex === 0
+                onOpenIncident: (id) => root.openIncident(id)
+            }
+            P.LivePage {
+                colors: theme
+                app: appState
+                active: root.currentIndex === 1
+            }
+            P.HistoryPage {
+                colors: theme
+                app: appState
+                active: root.currentIndex === 2
+                onOpenIncident: (id) => root.openIncident(id)
+            }
+            P.AnalyzerPage {
+                id: analyzer
+                colors: theme
+                app: appState
+                active: root.currentIndex === 3
+            }
+            P.HardwarePage {
+                colors: theme
+                app: appState
+                active: root.currentIndex === 4
+            }
+            P.EventsPage {
+                colors: theme
+                app: appState
+                active: root.currentIndex === 5
+            }
+            P.SettingsPage {
+                colors: theme
+                app: appState
+                active: root.currentIndex === 6
+                onThemeToggled: theme.dark = !theme.dark
+            }
+            P.PerformancePage {
+                colors: theme
+                app: appState
+                active: root.currentIndex === 7
             }
         }
     }

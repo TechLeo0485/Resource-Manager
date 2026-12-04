@@ -56,22 +56,38 @@ platform-windows storage  analyzer       ipc
              service · cli · ui (binaries)
 ```
 
+Status: "written" means the code exists but has not passed CI yet
+(iteration 11); see `DEVELOPMENT_STATUS.md`.
+
 | Component (spec §3) | Crate / module | Status |
 |---|---|---|
-| Monitoring service | `crashlens-service` | `--check` only |
-| Hardware discovery | `platform-windows` + `collector` | Phase 5/6 |
-| Hardware sensor collection | `collector` (provider trait) | Phase 6 |
-| Windows Event Log collector | `platform-windows::eventlog` + `collector` | Phase 3 |
-| Process monitor | `collector` | Phase 5 |
-| Session and boot manager | `service` | Phase 4 |
-| Crash detection engine | `service` (reconciliation) + `analyzer` | Phase 4 |
-| SQLite storage layer | `crashlens-storage` | schema + migrator |
-| Root cause analysis engine | `crashlens-analyzer` | scoring model, no rules yet |
-| Resource governor | `service` | Phase 8 |
-| Local communication | `crashlens-ipc` | protocol only |
-| Qt/QML dashboard | `crashlens-ui` | shell with placeholders |
-| Report generator | `analyzer::report` (planned) | Phase 13 |
-| CLI | `crashlens-cli` | config / db / snapshot / events |
+| Monitoring service | `crashlens-service` (`main`, `runtime`) | `--check` verified; `--console`/`--service` written |
+| Hardware discovery | `platform-windows::system` + `collector::inventory` | written |
+| Hardware sensor collection | `collector::samplers`, `platform-windows::{pdh,nvml,nvme}` | written |
+| Windows Event Log collector | `platform-windows::eventlog` + `collector::eventlog` + `service::events` | written |
+| Process monitor | `collector::samplers::ProcessSampler` | written |
+| Session and boot manager | `storage::sessions` + `service::runtime` | written |
+| Crash detection engine | `analyzer::detection` + `service::detect` | written |
+| SQLite storage layer | `crashlens-storage` | verified (Phase 2); `rows`, `sessions`, `queries` written |
+| Root cause analysis engine | `crashlens-analyzer` (`rules`, `bugcheck`) | written (ruleset 1) |
+| Resource governor | `collector::control::Governor` + `service::runtime` | written |
+| Local communication | `crashlens-ipc` + `platform-windows::pipe` + `service::ipc_server` | written |
+| Qt/QML dashboard | `crashlens-ui` (`bridge`, `data`, `chart`, `qml/`) | written |
+| Report generator | `analyzer::report` | written |
+| CLI | `crashlens-cli` | written |
+
+### Service threads
+
+| Thread | Wakes on | Work |
+|---|---|---|
+| Scheduler (main) | stop event, or the next task's due time (`WaitForMultipleObjects` timeout) | samplers → `Record`s; heartbeat; self-monitoring; maintenance and detection requests |
+| `crashlens-db-writer` | queue | the only database writer; also runs `run_job` closures (sessions, detection, analysis, driver diff) |
+| `crashlens-events` | Event Log signal event or stop | drains pull subscriptions in batches of 64 |
+| `crashlens-ipc` | pipe connection (overlapped) or stop | one request per connection |
+
+Crash detection runs as a writer job every 10 minutes (first run 2 minutes
+after start, so the event reader can catch up). It is idempotent: incident
+UIDs are stable and inserts ignore duplicates.
 
 ## Data flow for a crash
 
@@ -109,7 +125,7 @@ platform-windows storage  analyzer       ipc
 | D13 | Emergency log: two files, rotated at half the cap, `sync_data` per line | Hard size bound with no read-modify-write; survives power loss line by line. |
 | D3 | SQLite WAL + `synchronous=FULL` | Crash durability is the point of the tool. Measure before relaxing. |
 | D4 | Dashboard reads SQLite directly (read-only) and uses IPC only for live data and control | Keeps the service simple; history queries don't go through the pipe. |
-| D5 | Charts without QtCharts or QtGraphs | Neither is installed, and both are heavier than needed. Plan: one custom scene-graph line item (`QQuickItem` + `QSGGeometryNode`) fed with points already downsampled in Rust. Fallback: `QtQuick.Shapes`. Decided in Phase 11. |
+| D5 | Charts without QtCharts or QtGraphs | Neither is installed, and both are heavier than needed. **Decided (iteration 11): `QtQuick.Shapes` polylines** fed with points downsampled in Rust (min/max per bucket, ≤ 2 points per pixel pair; gaps for unavailable readings). A custom `QSGGeometryNode` item would need C++ in the bridge; revisit only if measured frame times are poor. |
 | D6 | Boot identity = Windows `BootId` counter plus boot time | `GetTickCount64` survives Fast Startup "shutdowns" and cannot identify boots on its own. The `BootId` source (`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters`) must be verified in Phase 4. |
 | D7 | GPU metrics via NVML (loaded dynamically from the NVIDIA driver) plus PDH "GPU Engine" counters as a vendor-neutral fallback | No extra process, no kernel driver, read-only. |
 | D8 | CPU temperature: unavailable by default | Accurate package temperature needs MSR access through a kernel driver. Known vulnerable sensor drivers (e.g. WinRing0) are unacceptable. ACPI thermal zones are reported only as "ACPI thermal zone", never as "CPU temperature". An external provider needs explicit approval. |
@@ -123,7 +139,10 @@ platform-windows storage  analyzer       ipc
   `-shm` file to exist, or the directory to be writable, to open a WAL
   database read-only. Options: keep a writer connection always open in the
   service (normal case), set `SQLITE_FCNTL_PERSIST_WAL`, or grant users
-  read access to the `-shm`/`-wal` files. Resolve in Phase 10.
+  read access to the `-shm`/`-wal` files. Current approach (iteration 11,
+  untested): the service keeps its writer connection open, so `-wal` and
+  `-shm` exist; the installer grants interactive users read access to
+  the data directory. To be confirmed on the machine after installation.
 - **Fast Startup and the boot classification.** Confirm which events are
   logged for a hybrid shutdown and the resume that follows. Phase 4.
 - **Storage event providers for RAID-mode controllers** (`iaStorAVC`,

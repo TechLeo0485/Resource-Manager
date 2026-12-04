@@ -1,0 +1,28 @@
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>
+  <System>
+    <Provider Name='EventLog'/>
+    <EventID Qualifiers='32768'>6008</EventID>
+    <Version>0</Version>
+    <Level>2</Level>
+    <Task>0</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x80000000000000</Keywords>
+    <TimeCreated SystemTime='2026-11-20T08:15:40.1230000Z'/>
+    <EventRecordID>48215</EventRecordID>
+    <Correlation/>
+    <Execution ProcessID='0' ThreadID='0'/>
+    <Channel>System</Channel>
+    <Computer>TEST-PC</Computer>
+    <Security/>
+  </System>
+  <EventData>
+    <Data>8:14:02 AM</Data>
+    <Data>11/20/2026</Data>
+    <Data></Data>
+    <Data></Data>
+    <Data>6187</Data>
+    <Data></Data>
+    <Data></Data>
+    <Binary>EA07090002000E00080000000D00F8020000000000000000</Binary>
+  </EventData>
+</Event>

@@ -6,6 +6,10 @@
 //! Records can also be written to and read back from the emergency log as
 //! versioned lines: `CLE1 <written_utc_ms> <json>` (see [`Record::to_emergency_line`]).
 
+use crate::rows::{
+    self, AnomalyRow, CpuRow, DiskRow, GpuRow, ProcessListRow, ResourceUsageRow, SensorRow,
+    ServiceStopRow, SystemRow,
+};
 use crashlens_core::time::UtcMillis;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -105,6 +109,42 @@ pub struct SettingRow {
     pub ts: UtcMillis,
 }
 
+/// One Windows event (`windows_events`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowsEventRow {
+    pub channel: String,
+    pub provider: String,
+    pub event_id: u32,
+    pub record_id: u64,
+    pub level: Option<u8>,
+    pub time_created: UtcMillis,
+    /// Catalog category (`EventCategory::as_str`), if the event is watched.
+    pub category: Option<String>,
+    /// Data fields as a JSON object (already bounded by the collector).
+    pub data_json: String,
+    pub ingested: UtcMillis,
+}
+
+/// Where reading a channel stopped (`event_bookmarks`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventBookmarkRow {
+    pub channel: String,
+    /// The bookmark as `EvtRender(EvtRenderBookmark)` gives it.
+    pub bookmark_xml: String,
+    pub last_record_id: Option<u64>,
+    pub ts: UtcMillis,
+}
+
+/// Events read from one channel together with the bookmark after them.
+/// Written atomically: the bookmark never moves past an event that was not
+/// stored. If the batch is dropped (queue full), the bookmark stays where
+/// it was and the events are read again on the next start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowsEventBatch {
+    pub events: Vec<WindowsEventRow>,
+    pub bookmark: Option<EventBookmarkRow>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
@@ -112,14 +152,37 @@ pub enum Record {
     Heartbeat(HeartbeatRow),
     Log(LogRow),
     Setting(SettingRow),
+    WindowsEvents(WindowsEventBatch),
+    ServiceStop(ServiceStopRow),
+    Cpu(CpuRow),
+    Gpu(GpuRow),
+    Disk(DiskRow),
+    Processes(ProcessListRow),
+    System(SystemRow),
+    Sensor(SensorRow),
+    ResourceUsage(ResourceUsageRow),
+    Anomaly(AnomalyRow),
 }
 
 impl Record {
     pub fn durability(&self) -> Durability {
         match self {
-            Self::Heartbeat(_) => Durability::Critical,
+            Self::Heartbeat(_) | Self::ServiceStop(_) => Durability::Critical,
             Self::Log(l) if l.level == LogLevel::Error => Durability::Critical,
-            Self::Memory(_) | Self::Log(_) | Self::Setting(_) => Durability::Routine,
+            // Windows events stay in the Event Log until the bookmark passes
+            // them, so a lost batch is read again: routine is enough.
+            Self::Memory(_)
+            | Self::Log(_)
+            | Self::Setting(_)
+            | Self::WindowsEvents(_)
+            | Self::Cpu(_)
+            | Self::Gpu(_)
+            | Self::Disk(_)
+            | Self::Processes(_)
+            | Self::System(_)
+            | Self::Sensor(_)
+            | Self::ResourceUsage(_)
+            | Self::Anomaly(_) => Durability::Routine,
         }
     }
 
@@ -133,6 +196,16 @@ impl Record {
             Self::Heartbeat(_) => "heartbeat",
             Self::Log(_) => "log",
             Self::Setting(_) => "setting",
+            Self::WindowsEvents(_) => "windows_events",
+            Self::ServiceStop(_) => "service_stop",
+            Self::Cpu(_) => "cpu",
+            Self::Gpu(_) => "gpu",
+            Self::Disk(_) => "disk",
+            Self::Processes(_) => "processes",
+            Self::System(_) => "system",
+            Self::Sensor(_) => "sensor",
+            Self::ResourceUsage(_) => "resource_usage",
+            Self::Anomaly(_) => "anomaly",
         }
     }
 
@@ -174,6 +247,13 @@ impl Record {
                 if changed != 1 {
                     return Err(rusqlite::Error::StatementChangedRows(changed));
                 }
+                // The boot session's last-alive time bounds crash occurrence.
+                conn.prepare_cached(
+                    "UPDATE boot_sessions
+                     SET last_heartbeat_utc_ms = MAX(COALESCE(last_heartbeat_utc_ms, ?1), ?1)
+                     WHERE id = (SELECT boot_session_id FROM service_sessions WHERE id = ?2)",
+                )?
+                .execute(params![h.ts.as_i64(), h.service_session_id])?;
             }
             Self::Log(l) => {
                 conn.prepare_cached(
@@ -197,6 +277,55 @@ impl Record {
                      SET value = excluded.value, updated_utc_ms = excluded.updated_utc_ms",
                 )?
                 .execute(params![s.key, s.value, s.ts.as_i64()])?;
+            }
+            Self::ServiceStop(s) => rows::apply_service_stop(conn, s)?,
+            Self::Cpu(r) => rows::apply_cpu(conn, r)?,
+            Self::Gpu(r) => rows::apply_gpu(conn, r)?,
+            Self::Disk(r) => rows::apply_disk(conn, r)?,
+            Self::Processes(r) => rows::apply_processes(conn, r)?,
+            Self::System(r) => rows::apply_system(conn, r)?,
+            Self::Sensor(r) => rows::apply_sensor(conn, r)?,
+            Self::ResourceUsage(r) => rows::apply_resource_usage(conn, r)?,
+            Self::Anomaly(r) => rows::apply_anomaly(conn, r)?,
+            Self::WindowsEvents(batch) => {
+                // Read again after a restart (or by backfill and the live
+                // subscription both): the same event is stored once.
+                let mut insert = conn.prepare_cached(
+                    "INSERT INTO windows_events
+                         (channel, provider, event_id, record_id, level, time_created_utc_ms,
+                          category, data_json, ingested_utc_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     ON CONFLICT (channel, record_id, time_created_utc_ms) DO NOTHING",
+                )?;
+                for e in &batch.events {
+                    insert.execute(params![
+                        e.channel,
+                        e.provider,
+                        e.event_id,
+                        to_sql_i64(e.record_id)?,
+                        e.level,
+                        e.time_created.as_i64(),
+                        e.category,
+                        e.data_json,
+                        e.ingested.as_i64(),
+                    ])?;
+                }
+                if let Some(b) = &batch.bookmark {
+                    conn.prepare_cached(
+                        "INSERT INTO event_bookmarks (channel, bookmark_xml, last_record_id, updated_utc_ms)
+                         VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (channel) DO UPDATE
+                         SET bookmark_xml = excluded.bookmark_xml,
+                             last_record_id = excluded.last_record_id,
+                             updated_utc_ms = excluded.updated_utc_ms",
+                    )?
+                    .execute(params![
+                        b.channel,
+                        b.bookmark_xml,
+                        b.last_record_id.map(to_sql_i64).transpose()?,
+                        b.ts.as_i64(),
+                    ])?;
+                }
             }
         }
         Ok(())
@@ -247,6 +376,31 @@ impl Record {
         parts.next()?.parse::<i64>().ok()?;
         serde_json::from_str(parts.next()?).ok()
     }
+}
+
+/// Event record IDs are `u64` in Windows and `INTEGER` (i64) in SQLite.
+/// Real record IDs never reach 2^63; one that did is rejected, not wrapped.
+fn to_sql_i64(value: u64) -> rusqlite::Result<i64> {
+    i64::try_from(value).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+}
+
+/// The saved bookmark of a channel, if reading it ever stopped somewhere.
+pub fn event_bookmark(conn: &Connection, channel: &str) -> rusqlite::Result<Option<EventBookmarkRow>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT channel, bookmark_xml, last_record_id, updated_utc_ms
+         FROM event_bookmarks WHERE channel = ?1",
+        params![channel],
+        |row| {
+            Ok(EventBookmarkRow {
+                channel: row.get(0)?,
+                bookmark_xml: row.get(1)?,
+                last_record_id: row.get::<_, Option<i64>>(2)?.and_then(|v| u64::try_from(v).ok()),
+                ts: UtcMillis(row.get(3)?),
+            })
+        },
+    )
+    .optional()
 }
 
 /// Truncates to at most `max` bytes without splitting a UTF-8 character.
@@ -426,5 +580,111 @@ mod tests {
             .query_row("SELECT last_heartbeat_utc_ms FROM service_sessions WHERE id = 1", [], |r| r.get(0))
             .unwrap();
         assert_eq!(utc, 300);
+    }
+
+    fn win_event(record_id: u64, time: i64) -> WindowsEventRow {
+        WindowsEventRow {
+            channel: "System".into(),
+            provider: "Microsoft-Windows-Kernel-Power".into(),
+            event_id: 41,
+            record_id,
+            level: Some(1),
+            time_created: UtcMillis(time),
+            category: Some("unexpected_shutdown".into()),
+            data_json: r#"{"BugcheckCode":"0"}"#.into(),
+            ingested: UtcMillis(time + 5),
+        }
+    }
+
+    fn bookmark(last: u64) -> EventBookmarkRow {
+        EventBookmarkRow {
+            channel: "System".into(),
+            bookmark_xml: format!("<BookmarkList><Bookmark Channel='System' RecordId='{last}' IsCurrent='true'/></BookmarkList>"),
+            last_record_id: Some(last),
+            ts: UtcMillis(1000 + i64::try_from(last).unwrap()),
+        }
+    }
+
+    fn batch(events: Vec<WindowsEventRow>, last: Option<u64>) -> Record {
+        Record::WindowsEvents(WindowsEventBatch {
+            events,
+            bookmark: last.map(bookmark),
+        })
+    }
+
+    fn event_count(c: &Connection) -> i64 {
+        c.query_row("SELECT COUNT(*) FROM windows_events", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn windows_events_are_stored_once_with_their_bookmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open_writer(&dir.path().join("e.db")).unwrap();
+        db.migrate().unwrap();
+        let c = db.connection();
+        assert_eq!(event_bookmark(c, "System").unwrap(), None);
+
+        batch(vec![win_event(10, 100), win_event(11, 200)], Some(11)).apply(c).unwrap();
+        assert_eq!(event_count(c), 2);
+        let (provider, data): (String, String) = c
+            .query_row(
+                "SELECT provider, data_json FROM windows_events WHERE record_id = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(provider, "Microsoft-Windows-Kernel-Power");
+        assert_eq!(data, r#"{"BugcheckCode":"0"}"#);
+        let (event_id, level, category): (i64, Option<i64>, Option<String>) = c
+            .query_row(
+                "SELECT event_id, level, category FROM windows_events WHERE record_id = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((event_id, level), (41, Some(1)));
+        assert_eq!(category.as_deref(), Some("unexpected_shutdown"));
+        assert_eq!(event_bookmark(c, "System").unwrap(), Some(bookmark(11)));
+
+        // Read again (restart, or backfill overlapping the subscription): no duplicates.
+        batch(vec![win_event(11, 200), win_event(12, 300)], Some(12)).apply(c).unwrap();
+        assert_eq!(event_count(c), 3);
+        assert_eq!(event_bookmark(c, "System").unwrap(), Some(bookmark(12)));
+
+        // A cleared log reuses record IDs: a different time is a different event.
+        batch(vec![win_event(10, 900)], None).apply(c).unwrap();
+        assert_eq!(event_count(c), 4);
+        // No bookmark in the batch: the saved one stays.
+        assert_eq!(event_bookmark(c, "System").unwrap(), Some(bookmark(12)));
+        assert_eq!(event_bookmark(c, "Application").unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_event_batch_leaves_no_events_and_no_bookmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open_writer(&dir.path().join("a.db")).unwrap();
+        db.migrate().unwrap();
+        let c = db.connection();
+        // As the writer does: each record in its own savepoint.
+        let mut tx = c.unchecked_transaction().unwrap();
+        {
+            let sp = tx.savepoint().unwrap();
+            // The second event cannot be stored (record ID beyond SQLite's range).
+            let bad = batch(vec![win_event(20, 100), win_event(u64::MAX, 200)], Some(21));
+            assert!(bad.apply(&sp).is_err());
+            // Dropped without commit: rolled back.
+        }
+        tx.commit().unwrap();
+        assert_eq!(event_count(c), 0);
+        assert_eq!(event_bookmark(c, "System").unwrap(), None);
+    }
+
+    #[test]
+    fn windows_event_batches_are_routine_and_round_trip_as_emergency_lines() {
+        let r = batch(vec![win_event(1, 2)], Some(1));
+        assert!(!r.is_critical());
+        assert_eq!(r.kind(), "windows_events");
+        let line = r.to_emergency_line(UtcMillis(3));
+        assert_eq!(Record::parse_emergency_line(&line), Some(r));
     }
 }

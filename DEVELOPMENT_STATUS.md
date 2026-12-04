@@ -1,12 +1,18 @@
 # Development status
 
-_Last updated: 2026-12-01_
+_Last updated: 2026-12-04_
 
 ## Summary
 
 The development machine has no Rust toolchain; GitHub Actions compiles and
-tests every push. Phases 0 and 1 are done. Phase 2 (storage) is mostly
-verified in CI; only the measurements remain.
+tests every push. Phases 0 and 1 are done. Phase 2 (storage) is verified
+in CI; its benchmark ran in CI but the numbers are not recorded yet.
+
+Iteration 11 wrote code for **all remaining phases (3–14)**: the Event Log
+reader, metric samplers, crash detection, the analyzer rules, the
+Windows service, the named pipe, the CLI commands and the dashboard
+pages. **None of it has been compiled or run yet.** It is "written,
+awaiting CI", not working. CI results decide what is verified.
 
 ## Phase status
 
@@ -14,8 +20,19 @@ verified in CI; only the measurements remain.
 |---|---|
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: apply rustfmt patch, make rustfmt blocking |
-| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints, tracing layer and killed-process test pass CI. Storage benchmark written, **awaiting CI** results |
-| 3–14 | Not started (protocol types for 9, scoring model for 7 and the UI shell for 10 exist as foundations only) |
+| 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints, tracing layer and killed-process test pass CI. Storage benchmark ran in CI; **numbers not yet recorded** |
+| 3 Windows Event Log | **Written, awaiting CI**: parsing and storage (iteration 10); Win32 pull subscriptions, bookmarks, backfill horizon (`[events] backfill_days`) and the service reader thread (iteration 11). Not done: comparing counts with `Get-WinEvent` on this machine |
+| 4 Boot sessions, heartbeats, crash detection | **Written, awaiting CI**: boot identity (BootId plus boot time), service sessions, heartbeats, boot-end classification, incidents with occurrence bounds, dump scan, simulated-history test. Not done: sleep/hibernate handling; reconstruction on this machine |
+| 5 CPU, RAM, disk, processes | **Written, awaiting CI**: samplers, scheduler on a kernel wait, anomaly rules, bounded enhanced mode. Not measured: CPU time per sample |
+| 6 GPU, temperature, SMART, sensors | **Written, awaiting CI**: NVML, PDH GPU Engine fallback, ACPI thermal zone, NVMe health, inventory and driver diff, unavailable reasons. Not done: ATA SMART, RAID-blocked detection test |
+| 7 Root cause analysis | **Written, awaiting CI**: fact loader, ruleset 1 (15 rules), bug check table, alternatives, recommendations, persistence |
+| 8 Service lifecycle and governor | **Written, awaiting CI**: SCM, console mode, clean-stop marker, governor, `resource_usage`; install/uninstall scripts and ACLs written, **never run**. Not measured: 24 h soak |
+| 9 Secure local IPC | **Written, awaiting CI**: pipe with DACL, no remote clients, per-request admin check; client; handler. Not done: port-scan check in CI |
+| 10 Dashboard foundation | **Written, awaiting CI**: Overview and Settings, service connection, read-only DB, refresh only while a page is visible; offscreen smoke test added to CI. Not measured: idle CPU/GPU |
+| 11 Live charts | **Written, awaiting CI**: D5 decided (QtQuick.Shapes), min/max downsampling in Rust, time ranges. Not measured: frame time |
+| 12 History, analyzer, events | **Written, awaiting CI**: incident list (max 500, not paginated), analyzer page, event viewer with filters, CrashLens log |
+| 13 Dumps and reports | **Written, awaiting CI**: cdb on demand (CLI), JSON/HTML/text reports with redaction. cdb is not installed here |
+| 14 Optimization, packaging | **Partial**: `scripts/benchmark.ps1`, `benchmarks/`. Not done: soak, installer package, NFR measurements |
 
 ## Phase 0 results (environment, 2026-11-27)
 
@@ -49,12 +66,13 @@ Hardware, OS and crash-history discovery results are kept in
 - `crashlens-analyzer`: evidence and scoring model and the engine; no rules.
 - `crashlens-ipc`: framed JSON protocol, validation, privilege
   classification; no transport.
-- `crashlens-service`: `--check` (config → DB open/migrate → integrity).
-  Monitoring is not implemented.
-- `crashlens-cli`: `config defaults|validate`, `db init|status`,
-  `snapshot`, `events`.
-- `crashlens-ui`: CXX-Qt 0.7 shell; sidebar with 8 sections; dark/light
-  theme tokens; placeholder pages that show no data.
+- `crashlens-service`: `--check` (verified in CI). `--console` and
+  `--service` monitoring were written in iteration 11 and are unverified.
+- `crashlens-cli`: `config defaults|validate`, `db init|status` and
+  `snapshot` (verified). The commands added in iteration 11 are
+  unverified.
+- `crashlens-ui`: the CXX-Qt 0.7 shell was verified. Iteration 11
+  replaced the placeholder pages with real pages, which are unverified.
 - CI: `.github/workflows/ci.yml` (core job: fmt, clippy, test, release
   build, artifacts; ui job: Qt 6.8.3, clippy, build, windeployqt bundle).
 - Documentation set and scripts (`setup.ps1`, `build.ps1`).
@@ -363,14 +381,158 @@ Test count: 117 → 118 (plus the ignored child entry). **CI: passed** (user rep
   latency; rows/s and commits/s at default rates over 60 s real time;
   database growth from a synthetic 24 h load and after aggregation and
   expiry, with a derived steady-state size.
-- **Status:** written, **not run**. No numbers exist yet; they are
-  recorded here and in `docs/PERFORMANCE.md` only after a CI run produces
-  them.
+- **Status:** the CI run passed, so the benchmark step ran (user report,
+  2026-12-02). The numbers have not been copied into this repository
+  yet; they are recorded here and in `docs/PERFORMANCE.md` once the CI
+  summary section is available.
 - **Limitations:** CI runners are shared VMs, so speeds are indicative.
   Windows events and logs are not in the load model. Process CPU time of
   the writer is not measured (Phase 8 self-measurement).
 - **CI cost:** about 60–90 s extra on the core job (mostly the real-time
   run).
+
+### 2026-12-04 (iteration 10): Phase 3 event parsing and event storage
+
+- **Files:**
+  - `crates/crashlens-core/src/time.rs`: `UtcMillis::parse_utc` for the
+    event XML `SystemTime` (strict UTC, 0–9 fraction digits).
+  - `crates/crashlens-collector/src/eventlog.rs` (new): `parse_event_xml`
+    to `EventRecord`; `EventRecord::watched` (catalog by channel +
+    provider + ID, `EventSourceName` as fallback) and `data_json`;
+    `redact`; `channel_query` (QueryList with one `Select` per provider,
+    optional backfill horizon via `timediff`).
+  - `crates/crashlens-collector/tests/fixtures/events/*.xml` (new, 8
+    fixtures): Kernel-Power 41, EventLog 6008, WER bug check 1001,
+    WHEA 18, Display 4101, disk 153, Application Error 1000, and an
+    unwatched SCM 7036. They are **hand-written** in the format
+    `EvtRenderEventXml` produces, with a fake computer name, user and
+    SIDs; they are not recordings from this machine.
+  - `crates/crashlens-storage/src/records.rs`: `Record::WindowsEvents`
+    (`WindowsEventBatch`: events plus the channel bookmark, one atomic
+    record), `WindowsEventRow`, `EventBookmarkRow`, `event_bookmark()`.
+  - New dependency: `quick-xml` 0.37 (collector). `Cargo.lock` does not
+    list it yet; CI resolves it (not `--locked`) and uploads the updated
+    lock file as the `cargo-lock` artifact.
+- **Behavior:**
+  - Kept: channel, provider, event ID (without qualifiers), record ID,
+    level, creation time, data fields. Not kept: computer name, security
+    user ID, binary data, rendered message.
+  - Data values: user-profile folder names become `<user>`, account SIDs
+    `<sid>`; each value at most 1 KiB, at most 64 fields, `data_json` at
+    most 8 KiB, with `_omitted_fields` counting what was left out.
+  - Storage: duplicates (same channel, record ID and time) are ignored;
+    the bookmark is written in the same record as its events, so it
+    never moves past an event that was not stored.
+- **Tests written:** 2 in core (timestamps), 11 in the collector (each
+  fixture, redaction, bounds, malformed XML, query), 3 in storage (dedup
+  and bookmark, all-or-nothing batch, emergency-line round trip).
+  **Not run yet.**
+- **Not done in this iteration:** the Win32 side (`EvtSubscribe` with a
+  signal event, `EvtQuery` backfill, `EvtRender`, `EvtCreateBookmark`/
+  `EvtUpdateBookmark`), configuration of the backfill horizon, wiring
+  into the service, and verifying provider names against this machine.
+  (All but the last were done in iteration 11.)
+
+### 2026-12-04 (iteration 11): Phases 3–14 written (nothing compiled)
+
+At the user's request ("first complete this project, then push and fix
+problems") all remaining phases were written in one pass without pushing
+in between. **Nothing below has been compiled, linted or run.** CI will
+report the errors, and they will be fixed afterwards.
+
+- **platform-windows** (all `unsafe` is here; each block has `// SAFETY:`):
+  - `eventlog.rs`: pull subscriptions (`EvtSubscribe` with a signal event),
+    `EvtNext`, `EvtRender`, and bookmarks.
+  - `system.rs`: registry (KEY_READ), boot counter, OS description, CPU
+    times, processes (Toolhelp; image names only), own usage, and loaded
+    drivers with version info.
+  - `pdh.rs`: PDH counters (English names).
+  - `nvml.rs`: NVML loaded from System32 only.
+  - `nvme.rs`: NVMe health log via `IOCTL_STORAGE_QUERY_PROPERTY`, opened
+    `GENERIC_READ`.
+  - `service.rs`: SCM dispatcher and Ctrl+C stop.
+  - `pipe.rs`: named pipe server and client.
+- **core:** `incident.rs` (facts shared by storage and analyzer),
+  `[events]` and `[dumps]` config sections, `UtcMillis::to_utc_string`,
+  and `Reading::into_value` and `unavailable_text`.
+- **storage:**
+  - `rows.rs`: metric, sensor, anomaly, resource-usage and service-stop
+    rows.
+  - `sessions.rs`: boot and service sessions, incidents, dumps, driver
+    diff, hardware items, saving analyses, and the incident fact loader.
+  - `queries.rs`: read-only queries for the CLI and dashboard.
+  - Writer: `run_job`, which runs a closure on the writer thread.
+- **collector:**
+  - Samplers.
+  - `control.rs`: scheduler, enhanced policy, anomaly detector and
+    governor.
+  - `dumps.rs`: dump scanning and cdb analysis with a timeout; local
+    symbol cache unless opted in.
+  - `inventory.rs`.
+- **analyzer:**
+  - `detection.rs`: crash clustering, occurrence bounds from the last
+    heartbeat, and boot-end classification.
+  - `rules.rs`: ruleset 1, 15 rules. Kernel-Power 41 alone is always
+    inconclusive.
+  - `bugcheck.rs`.
+  - `report.rs`: JSON, text and HTML reports. Redaction covers names,
+    profile paths, MACs and GUIDs; the HTML has no scripts.
+- **ipc:** `read_frame`, `write_frame`, `call` and `serve_one`
+  (privileged requests are checked before the handler runs);
+  `LatestMetrics` and `Performance`.
+- **service:**
+  - `--console` and `--service` modes.
+  - `runtime.rs`:
+    - Startup: boot and service session, inventory, provider
+      availability.
+    - Threads: writer, event reader and pipe server.
+    - Scheduler loop on the stop event.
+    - Detection every 10 min (first run after 2 min); analysis waits
+      10 min to settle and is deferred while CPU is above the threshold.
+    - Clean-stop marker.
+  - `ipc_server.rs`: ApplyConfig validates the TOML and saves it to
+    `<data dir>\config.toml` for the next start.
+  - `detect.rs`.
+- **cli:** new commands `status`, `events watched|list`, `incidents`,
+  `incident`, `analyze`, `report --format text|json|html [--no-redact]`,
+  `metrics`, `dumps list|analyze`. The global `--data-dir` option was
+  added. **Changed:** `crashlens events` is now `crashlens events
+  watched`.
+- **ui:**
+  - `data.rs`: page JSON (read-only database, IPC for actions).
+  - `chart.rs`: min/max downsampling; gaps for unavailable readings and
+    long pauses.
+  - The bridge has 12 invokables.
+  - 8 QML pages replace the placeholders.
+  - D5 decided: `QtQuick.Shapes`, not a custom scene-graph item.
+- **scripts:** `install-service.ps1` and `uninstall-service.ps1` (admin;
+  `-WhatIf`/confirm; uninstall keeps data unless `-RemoveData`) and
+  `benchmark.ps1` (read-only process counters into `benchmarks/`).
+  **None of them has been run.** Only the PowerShell parser has checked
+  them (0 errors).
+- **CI:** the UI job now runs `cargo test -p crashlens-ui` and an
+  offscreen smoke test. The smoke test fails on QML errors or an early
+  exit.
+- **Local checks that did run:**
+  - `qmllint` on all QML: no syntax errors. The warnings are unqualified
+    delegate access (style) and one dynamic `itemAt().reload()`.
+  - PowerShell parser on the three new scripts: 0 errors.
+- **Tests written:** 223 `#[test]` functions in the workspace (was 118
+  verified plus iteration 10's 16). **Not run.**
+- **Known limitations (by design or not yet done):**
+  - CPU package temperature is unavailable: no kernel driver (D8). It is
+    recorded as an unavailable sensor with the reason.
+  - SATA/ATA SMART is not read; NVMe only.
+  - Hardware inventory does not list GPUs or disks as items (GPU names
+    come from NVML samples only).
+  - The dashboard reads the database on the GUI thread (small queries;
+    may stutter on a very large database).
+  - Settings changes take effect at the next service start, not live.
+  - Dump analysis is CLI-only; results are printed, not stored.
+  - Event provider names have not been checked against this machine's
+    logs.
+  - Performance targets are not met or measured; no service benchmark
+    has run.
 
 ## Blockers and risks
 
@@ -387,14 +549,16 @@ None. See `docs/PERFORMANCE.md`.
 
 ## Next task
 
-1. **Phase 1 housekeeping:**
-   - Done: `Cargo.lock` committed in `697c571` (148 packages; cxx-qt
-     0.7.3, rusqlite 0.32.1, windows 0.58.0, toml 0.8.23, clap 4.6.10).
-   - Still open: rustfmt is non-blocking in CI. If the run's rustfmt step
-     reports differences, apply the `rustfmt-patch` artifact, then make
-     the step blocking.
-2. Push, then copy the "Storage measurements (Phase 2)" section from the
-   CI run's summary page (or the `storage-bench` artifact) into the
-   conversation, so the numbers can be recorded in `docs/PERFORMANCE.md`
-   and Phase 2 can be closed.
-3. Then **Phase 3**: Windows Event Log collection.
+1. **Push iterations 10 and 11 and fix CI errors.** A large first compile
+   is expected to show many errors. Fix them in rounds until both jobs
+   are green, then commit the `Cargo.lock` from the `cargo-lock`
+   artifact.
+2. rustfmt: apply the `rustfmt-patch` artifact, then make the step
+   blocking.
+3. Phase 2 close-out: record the "Storage measurements (Phase 2)" numbers
+   from a CI summary in `docs/PERFORMANCE.md`.
+4. After green CI, with the user's approval only:
+   - `crashlens-service --console --data-dir .\local\data`: a foreground
+     trial without installing anything.
+   - Then, if wanted, `scripts\install-service.ps1`.
+   - Then `scripts\benchmark.ps1` to measure overhead.

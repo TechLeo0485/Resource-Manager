@@ -9,5 +9,14 @@ publish.workspace = true
 [dependencies]
 crashlens-core.workspace = true
 crashlens-storage.workspace = true
+crashlens-collector.workspace = true
+crashlens-platform-windows.workspace = true
+crashlens-analyzer.workspace = true
+crashlens-ipc.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

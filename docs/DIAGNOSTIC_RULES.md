@@ -1,9 +1,31 @@
 # Diagnostic rules
 
-**Status:** the scoring model is implemented in `crates/crashlens-analyzer`.
-**No rules are implemented yet** (Phase 7); every analysis currently returns
-`Inconclusive`. The rules below are the design that Phase 7 implements and
-tests.
+**Status:** the scoring model is verified in CI. **Ruleset 1** (all 15
+rules below plus `R-KP41`) is written in
+`crates/crashlens-analyzer/src/rules.rs`, with tests per rule, but has
+**not been compiled or run yet** (iteration 11). `RULESET_VERSION` is
+stored with every analysis; changing a rule's behavior means increasing
+it, and incidents are then re-analyzed.
+
+## Thresholds used by ruleset 1
+
+| Constant | Value | Used by |
+|---|---|---|
+| `GPU_HOT_C` | 83 °C (NVIDIA slowdown is typically ~88 °C; 5 °C margin) | R-GPU-THERMAL supporting |
+| `GPU_NORMAL_MAX_C` | 75 °C | R-GPU-THERMAL contradicting |
+| `CPU_HOT_C` | 95 °C | R-CPU-THERMAL supporting (only with a CPU sensor, usually none) |
+| `CPU_NORMAL_MAX_C` | 80 °C | R-CPU-THERMAL contradicting |
+| `HIGH_LOAD_PCT` | 80 % | R-POWER-LOAD "under load" |
+| `IDLE_LOAD_PCT` | 20 % | R-POWER-LOAD "at idle" |
+
+Graphics modules recognized by R-DUMP-MODULE: `nvlddmkm`, `amdkmdag`,
+`atikmdag`, `atikmpag`, `igdkmd64`, `igdkmdn64`, `igdkmdnd64`. Storage:
+`stornvme`, `storahci`, `storport`, `iastora`, `iastoravc`, `iastorvd`,
+`nvme`, `secnvme`, `rstvmd`.
+
+Automatic analysis runs in the service 10 minutes after an incident is
+detected (so events written during the next boot are included), and is
+postponed while system CPU is above `analysis.defer_when_cpu_above_pct`.
 
 ## Principles
 
