@@ -514,8 +514,11 @@ pub fn app_logs(conn: &Connection, min_level: &str, limit: i64) -> rusqlite::Res
     rows.collect()
 }
 
+/// Image name, CPU % and working set bytes of one process.
+pub type ProcessUsage = (String, Option<f64>, Option<i64>);
+
 /// Top processes of the latest sample.
-pub fn latest_processes(conn: &Connection) -> rusqlite::Result<Vec<(String, Option<f64>, Option<i64>)>> {
+pub fn latest_processes(conn: &Connection) -> rusqlite::Result<Vec<ProcessUsage>> {
     let mut stmt = conn.prepare(
         "SELECT image_name, cpu_pct, working_set_bytes FROM process_metrics
          WHERE ts_utc_ms = (SELECT MAX(ts_utc_ms) FROM process_metrics) ORDER BY rank",

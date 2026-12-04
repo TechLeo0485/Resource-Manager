@@ -594,7 +594,7 @@ mod imp {
                 .and_then(|d| i64::try_from(d.as_millis()).ok());
             out.push(DriverModule { version: file_version(&path), path: Some(path), name, modified_utc_ms });
         }
-        out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        out.sort_by_key(|a| a.name.to_ascii_lowercase());
         Reading::available(out)
     }
 }

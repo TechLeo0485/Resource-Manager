@@ -71,14 +71,14 @@ fn from_event(mut e: Evidence, ev: &EventFact) -> Evidence {
 
 /// Crash-marker events of this incident: from an hour before the estimate
 /// to shortly after the boot that reported it.
-fn markers<'a>(ctx: &'a IncidentContext) -> impl Iterator<Item = &'a EventFact> {
+fn markers(ctx: &IncidentContext) -> impl Iterator<Item = &EventFact> {
     let from = ctx.occurred.0 - HOUR;
     let to = ctx.occurred_latest.unwrap_or(ctx.occurred).0 + 15 * MIN;
     ctx.events.iter().filter(move |e| e.time.0 >= from && e.time.0 <= to)
 }
 
 /// Events in the `span` before the incident.
-fn before<'a>(ctx: &'a IncidentContext, span: i64) -> impl Iterator<Item = &'a EventFact> {
+fn before(ctx: &IncidentContext, span: i64) -> impl Iterator<Item = &EventFact> {
     let from = ctx.occurred.0 - span;
     let to = ctx.occurred.0;
     ctx.events.iter().filter(move |e| e.time.0 >= from && e.time.0 <= to)

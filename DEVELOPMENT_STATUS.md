@@ -562,3 +562,16 @@ None. See `docs/PERFORMANCE.md`.
      trial without installing anything.
    - Then, if wanted, `scripts\install-service.ps1`.
    - Then `scripts\benchmark.ps1` to measure overhead.
+
+### 2026-12-04: CI round 1 for iteration 11 (clippy, core job)
+
+Clippy stopped at 4 errors before any test ran. All are fixed:
+
+- `platform-windows/system.rs`: `unnecessary_sort_by`; now uses
+  `sort_by_key`.
+- `analyzer/rules.rs`: `needless_lifetimes` in `markers` and `before`.
+- `storage/queries.rs`: `type_complexity`; added the `ProcessUsage` alias.
+
+Cargo stops at the first failing crates, so more errors are expected in
+the crates that did not finish (collector, ipc, service, cli). The UI
+job's result was not reported.
