@@ -160,6 +160,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Missing lifetime in the service's test helper (first CI run).
 
+### Added (packaging)
+- Windows installer `installer/crashlens.iss` (Inno Setup): program files,
+  Start menu shortcuts, data directory ACL, optional service registration;
+  uninstall removes the service and keeps collected data.
+- CI job `package` builds `CrashLens-Setup-<version>.exe` on every run; a
+  `v*` tag publishes it as a GitHub Release.
+
 ### Fixed (Phase 3 to 6 CI rounds)
 - Clippy findings (`unnecessary_sort_by`, `needless_lifetimes`,
   `type_complexity`).

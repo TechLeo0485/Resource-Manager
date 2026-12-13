@@ -35,7 +35,7 @@ service run, no overhead measurement).
 | 11 Live charts | **CI green (commit 5e26a99), not yet run on this machine**: D5 decided (QtQuick.Shapes), min/max downsampling in Rust, time ranges. Not measured: frame time |
 | 12 History, analyzer, events | **CI green (commit 5e26a99), not yet run on this machine**: incident list (max 500, not paginated), analyzer page, event viewer with filters, CrashLens log |
 | 13 Dumps and reports | **CI green (commit 5e26a99), not yet run on this machine**: cdb on demand (CLI), JSON/HTML/text reports with redaction. cdb is not installed here |
-| 14 Optimization, packaging | **Partial**: `scripts/benchmark.ps1`, `benchmarks/`. Not done: soak, installer package, NFR measurements |
+| 14 Optimization, packaging | **Partial**: `scripts/benchmark.ps1`, `benchmarks/`; Inno Setup installer and CI `package` job written, **awaiting CI**. Not done: soak, NFR measurements, code signing |
 
 ## Phase 0 results (environment, 2026-11-27)
 
@@ -631,3 +631,16 @@ job's result was not reported.
   test). The dump relink fix and its new test pass.
 - Not verified by this: behavior on real Windows data, the service under
   SCM, install scripts, and every performance target.
+
+### 2026-12-13: installer (awaiting CI)
+
+- The user asked for a setup file instead of separate CI artifacts.
+  Added `installer/crashlens.iss` (Inno Setup 6) and a CI job `package`
+  that builds `CrashLens-Setup-<version>.exe` from the core and UI
+  builds; a `v*` tag publishes it as a GitHub Release.
+- The installer registers the service only if its "background monitor"
+  task stays checked (the user's choice at install time), runs
+  `crashlens-service --check` first, and keeps data on uninstall.
+- **Unverified:** not compiled by ISCC yet, never run. Open risk from
+  `ARCHITECTURE.md`: the non-elevated dashboard reading the WAL database
+  is untested.

@@ -36,8 +36,9 @@ driver, power or Windows settings.
 
 ## Data directory
 
-`%ProgramData%\CrashLens`. `scripts/install-service.ps1` (written, never
-run; the user runs it as administrator) sets the ACL to:
+`%ProgramData%\CrashLens`. The installer (`installer/crashlens.iss`) and
+`scripts/install-service.ps1` (both written, never
+run; the user runs them as administrator) set the same ACL:
 
 | Principal | Access |
 |---|---|

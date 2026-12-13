@@ -71,9 +71,8 @@ scripts\build.ps1 -Release        # everything, including the dashboard
 
 ## Running
 
-Verified in CI: `config`, `db`, `snapshot` and `crashlens-service
---check`. Everything else below was written in iteration 11 and has
-**not passed CI yet** (see `DEVELOPMENT_STATUS.md`).
+All commands below compile and pass their unit tests in CI. Most have
+not run on a real machine yet (see `DEVELOPMENT_STATUS.md`).
 
 ```powershell
 crashlens config defaults                 # print the default configuration
@@ -98,7 +97,26 @@ crashlens dumps analyze C:\Windows\Minidump\<file>.dmp   # needs cdb.exe (Window
 crashlens-ui                              # dashboard (reads %ProgramData%\CrashLens or CRASHLENS_DATA_DIR)
 ```
 
-### Installing as a Windows service (your decision)
+### Installer (`CrashLens-Setup-<version>.exe`)
+
+CI builds a Windows installer (`installer/crashlens.iss`, Inno Setup) on
+every push: it is the `CrashLens-Setup` artifact of the run. Pushing a tag
+publishes it on the repository's **Releases** page:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The installer copies the dashboard, CLI and service to
+`%ProgramFiles%\CrashLens`, adds Start menu shortcuts, creates
+`%ProgramData%\CrashLens` with restricted permissions and, only if the
+"Run the CrashLens monitor in the background" box stays checked,
+registers and starts the `CrashLens` service. Uninstalling (Settings >
+Apps) removes the service and program files and keeps the collected
+data. The installer is not code-signed, so SmartScreen may warn.
+
+### Installing the service with scripts (alternative)
 
 Nothing installs CrashLens automatically. From an elevated PowerShell:
 

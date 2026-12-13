@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -170,3 +171,73 @@ jobs:
         with:
           name: crashlens-ui-windows-x64
           path: dist
+
+  # Windows installer (installer/crashlens.iss) from the two builds above.
+  # Every run uploads it as the "CrashLens-Setup" artifact; a pushed tag
+  # v<version> also publishes it as a GitHub Release.
+  package:
+    name: Installer
+    needs: [core, ui]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: crashlens-core-windows-x64
+          path: dist/package
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: crashlens-ui-windows-x64
+          path: dist/package
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $base = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+            $v = "$base.$env:GITHUB_RUN_NUMBER"
+          }
+          "value=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Output "Installer version: $v"
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          foreach ($f in 'crashlens.exe', 'crashlens-service.exe', 'crashlens-ui.exe') {
+            if (-not (Test-Path "dist\package\$f")) { throw "missing $f in the package" }
+          }
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup install failed" }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $src = Resolve-Path dist\package
+          & $iscc "/DAppVersion=${{ steps.version.outputs.value }}" "/DSourceDir=$src" installer\crashlens.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem dist\CrashLens-Setup-*.exe | Format-Table Name, Length
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrashLens-Setup
+          path: dist/CrashLens-Setup-*.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/CrashLens-Setup-*.exe
+          body: |
+            Windows installer for CrashLens ${{ steps.version.outputs.value }}.
+            Everything runs locally; the program makes no network connections.
+            The installer is not code-signed, so Windows SmartScreen may warn
+            before it runs ("More info" > "Run anyway").
