@@ -1,6 +1,6 @@
 # Development status
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-13_
 
 ## Summary
 
@@ -11,8 +11,11 @@ in CI; its benchmark ran in CI but the numbers are not recorded yet.
 Iteration 11 wrote code for **all remaining phases (3–14)**: the Event Log
 reader, metric samplers, crash detection, the analyzer rules, the
 Windows service, the named pipe, the CLI commands and the dashboard
-pages. **None of it has been compiled or run yet.** It is "written,
-awaiting CI", not working. CI results decide what is verified.
+pages. After four CI fix rounds, commit `5e26a99` is **green in both CI
+jobs** (clippy, all unit tests, release builds, dashboard offscreen smoke
+test). That verifies compilation and the synthetic-fixture tests only:
+**nothing has run on this machine yet** (no real Event Log reading, no
+service run, no overhead measurement).
 
 ## Phase status
 
@@ -21,17 +24,17 @@ awaiting CI", not working. CI results decide what is verified.
 | 0 Environment verification | **Done** |
 | 1 Workspace, config, common types | **Done**: CI run 2 green (core and UI jobs). Housekeeping open: apply rustfmt patch, make rustfmt blocking |
 | 2 SQLite storage | **Partial**: schema v1, migrator, writer thread, emergency log (append and replay), aggregation and retention, budget enforcer and checkpoints, tracing layer and killed-process test pass CI. Storage benchmark ran in CI; **numbers not yet recorded** |
-| 3 Windows Event Log | **Written, awaiting CI**: parsing and storage (iteration 10); Win32 pull subscriptions, bookmarks, backfill horizon (`[events] backfill_days`) and the service reader thread (iteration 11). Not done: comparing counts with `Get-WinEvent` on this machine |
-| 4 Boot sessions, heartbeats, crash detection | **Written, awaiting CI**: boot identity (BootId plus boot time), service sessions, heartbeats, boot-end classification, incidents with occurrence bounds, dump scan, simulated-history test. Not done: sleep/hibernate handling; reconstruction on this machine |
-| 5 CPU, RAM, disk, processes | **Written, awaiting CI**: samplers, scheduler on a kernel wait, anomaly rules, bounded enhanced mode. Not measured: CPU time per sample |
-| 6 GPU, temperature, SMART, sensors | **Written, awaiting CI**: NVML, PDH GPU Engine fallback, ACPI thermal zone, NVMe health, inventory and driver diff, unavailable reasons. Not done: ATA SMART, RAID-blocked detection test |
-| 7 Root cause analysis | **Written, awaiting CI**: fact loader, ruleset 1 (15 rules), bug check table, alternatives, recommendations, persistence |
-| 8 Service lifecycle and governor | **Written, awaiting CI**: SCM, console mode, clean-stop marker, governor, `resource_usage`; install/uninstall scripts and ACLs written, **never run**. Not measured: 24 h soak |
-| 9 Secure local IPC | **Written, awaiting CI**: pipe with DACL, no remote clients, per-request admin check; client; handler. Not done: port-scan check in CI |
-| 10 Dashboard foundation | **Written, awaiting CI**: Overview and Settings, service connection, read-only DB, refresh only while a page is visible; offscreen smoke test added to CI. Not measured: idle CPU/GPU |
-| 11 Live charts | **Written, awaiting CI**: D5 decided (QtQuick.Shapes), min/max downsampling in Rust, time ranges. Not measured: frame time |
-| 12 History, analyzer, events | **Written, awaiting CI**: incident list (max 500, not paginated), analyzer page, event viewer with filters, CrashLens log |
-| 13 Dumps and reports | **Written, awaiting CI**: cdb on demand (CLI), JSON/HTML/text reports with redaction. cdb is not installed here |
+| 3 Windows Event Log | **CI green (commit 5e26a99), not yet run on this machine**: parsing and storage (iteration 10); Win32 pull subscriptions, bookmarks, backfill horizon (`[events] backfill_days`) and the service reader thread (iteration 11). Not done: comparing counts with `Get-WinEvent` on this machine |
+| 4 Boot sessions, heartbeats, crash detection | **CI green (commit 5e26a99), not yet run on this machine**: boot identity (BootId plus boot time), service sessions, heartbeats, boot-end classification, incidents with occurrence bounds, dump scan, simulated-history test. Not done: sleep/hibernate handling; reconstruction on this machine |
+| 5 CPU, RAM, disk, processes | **CI green (commit 5e26a99), not yet run on this machine**: samplers, scheduler on a kernel wait, anomaly rules, bounded enhanced mode. Not measured: CPU time per sample |
+| 6 GPU, temperature, SMART, sensors | **CI green (commit 5e26a99), not yet run on this machine**: NVML, PDH GPU Engine fallback, ACPI thermal zone, NVMe health, inventory and driver diff, unavailable reasons. Not done: ATA SMART, RAID-blocked detection test |
+| 7 Root cause analysis | **CI green (commit 5e26a99), not yet run on this machine**: fact loader, ruleset 1 (15 rules), bug check table, alternatives, recommendations, persistence |
+| 8 Service lifecycle and governor | **CI green (commit 5e26a99), not yet run on this machine**: SCM, console mode, clean-stop marker, governor, `resource_usage`; install/uninstall scripts and ACLs written, **never run**. Not measured: 24 h soak |
+| 9 Secure local IPC | **CI green (commit 5e26a99), not yet run on this machine**: pipe with DACL, no remote clients, per-request admin check; client; handler. Not done: port-scan check in CI |
+| 10 Dashboard foundation | **CI green (commit 5e26a99), not yet run on this machine**: Overview and Settings, service connection, read-only DB, refresh only while a page is visible; offscreen smoke test added to CI. Not measured: idle CPU/GPU |
+| 11 Live charts | **CI green (commit 5e26a99), not yet run on this machine**: D5 decided (QtQuick.Shapes), min/max downsampling in Rust, time ranges. Not measured: frame time |
+| 12 History, analyzer, events | **CI green (commit 5e26a99), not yet run on this machine**: incident list (max 500, not paginated), analyzer page, event viewer with filters, CrashLens log |
+| 13 Dumps and reports | **CI green (commit 5e26a99), not yet run on this machine**: cdb on demand (CLI), JSON/HTML/text reports with redaction. cdb is not installed here |
 | 14 Optimization, packaging | **Partial**: `scripts/benchmark.ps1`, `benchmarks/`. Not done: soak, installer package, NFR measurements |
 
 ## Phase 0 results (environment, 2026-11-27)
@@ -549,10 +552,9 @@ None. See `docs/PERFORMANCE.md`.
 
 ## Next task
 
-1. **Push iterations 10 and 11 and fix CI errors.** A large first compile
-   is expected to show many errors. Fix them in rounds until both jobs
-   are green, then commit the `Cargo.lock` from the `cargo-lock`
-   artifact.
+1. ~~Push iterations 10 and 11 and fix CI errors.~~ Done: green at
+   `5e26a99`. Still open: commit the `Cargo.lock` from that run's
+   `cargo-lock` artifact (the committed one predates iteration 11).
 2. rustfmt: apply the `rustfmt-patch` artifact, then make the step
    blocking.
 3. Phase 2 close-out: record the "Storage measurements (Phase 2)" numbers
@@ -620,3 +622,12 @@ job's result was not reported.
 - CI now runs `cargo test --no-fail-fast`, so one round reports every
   failing crate. Storage, ipc, core and platform-windows tests have not
   run yet (cargo stopped at the service).
+
+### 2026-12-13: CI round 5, green
+
+- Commit `5e26a99`: both jobs passed, as reported by the user (core:
+  clippy, all workspace tests with `--no-fail-fast`, release build,
+  storage benchmark; UI: clippy, tests, release build, offscreen smoke
+  test). The dump relink fix and its new test pass.
+- Not verified by this: behavior on real Windows data, the service under
+  SCM, install scripts, and every performance target.
